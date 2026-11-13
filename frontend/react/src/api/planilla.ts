@@ -53,6 +53,8 @@ export type PlanillaEstudiante = {
   fechaNacimiento?: string | null;
   fecha_nacimiento?: string | null;
   marcas: Partial<Record<AreaCodigo, string>>;
+  // Cambio: nota o definitiva que se imprime en cada área.
+  notas?: Partial<Record<AreaCodigo, string>>;
 };
 
 export type PlanillaReporte = {

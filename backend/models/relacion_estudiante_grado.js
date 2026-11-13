@@ -20,6 +20,8 @@ export class RelacionEstudianteGradoModel {
     -- Cambio: datos oficiales para editar y exportar desde la vista de grado.
     estudiantes.lugar_nacimiento AS lugar_nacimiento,
     estudiantes.entidad_federal AS entidad_federal,
+    estudiantes.sexo AS sexo,
+    estudiantes.fecha_nacimiento AS fecha_nacimiento,
     grados.anio AS año,
     grados.seccion AS seccion
   FROM estudiantes

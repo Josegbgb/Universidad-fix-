@@ -45,6 +45,7 @@ CREATE TABLE IF NOT EXISTS periodos_escolares (
   nombre TEXT NOT NULL UNIQUE,        -- ej: '2024-2025'
   fecha_inicio DATE,
   fecha_fin DATE,
+  codigo_plan TEXT,
   activo INTEGER DEFAULT 0,           -- solo 1 activo a la vez
   cerrado INTEGER DEFAULT 0,          -- cuando admin cierra el año
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP
@@ -72,6 +73,8 @@ CREATE TABLE IF NOT EXISTS estudiantes (
   telefono TEXT UNIQUE,
   lugar_nacimiento TEXT,
   entidad_federal TEXT,
+  sexo TEXT CHECK(sexo IN ('M','F')),
+  fecha_nacimiento DATE,
   id_usuario INTEGER UNIQUE,
   egresado INTEGER DEFAULT 0,
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -133,6 +136,79 @@ CREATE TABLE IF NOT EXISTS asignaturas (
   nombre TEXT NOT NULL UNIQUE,
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
+
+
+-- =========================
+-- PLANES DE ESTUDIO
+-- =========================
+CREATE TABLE IF NOT EXISTS planes_estudio (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  codigo TEXT NOT NULL UNIQUE,
+  nombre TEXT NOT NULL,
+  activo INTEGER NOT NULL DEFAULT 0,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+-- =========================
+-- PLAN DE ESTUDIO - ASIGNATURA (N:M)
+-- =========================
+CREATE TABLE IF NOT EXISTS plan_estudio_asignatura (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  id_plan INTEGER NOT NULL,
+  id_asignatura INTEGER NOT NULL,
+  abreviatura TEXT NOT NULL,
+  orden INTEGER NOT NULL DEFAULT 0,
+  UNIQUE(id_plan, id_asignatura),
+  FOREIGN KEY (id_plan) REFERENCES planes_estudio(id),
+  FOREIGN KEY (id_asignatura) REFERENCES asignaturas(id)
+);
+
+
+
+-- =========================
+-- DATOS INICIALES: PLAN CIENCIA Y TECNOLOGÍA
+-- =========================
+
+INSERT OR IGNORE INTO planes_estudio (codigo, nombre)
+VALUES ('31060', 'Ciencia y Tecnología');
+
+INSERT OR IGNORE INTO asignaturas (nombre)
+VALUES
+  ('Lengua y Literatura'),
+  ('Idiomas'),
+  ('Matemática'),
+  ('Educación Física'),
+  ('Biología, Ambiente y Tecnología'),
+  ('Física'),
+  ('Química'),
+  ('Geografía, Historia y Soberanía Nacional'),
+  ('Innovación Tecnológica y Productiva'),
+  ('Orientación Vocacional');
+
+INSERT OR IGNORE INTO plan_estudio_asignatura
+  (id_plan, id_asignatura, abreviatura, orden)
+SELECT
+  p.id,
+  a.id,
+  datos.abreviatura,
+  datos.orden
+FROM planes_estudio p
+JOIN (
+  SELECT 'LL' AS abreviatura, 'Lengua y Literatura' AS nombre, 1 AS orden
+  UNION ALL SELECT 'ID', 'Idiomas', 2
+  UNION ALL SELECT 'MA', 'Matemática', 3
+  UNION ALL SELECT 'EF', 'Educación Física', 4
+  UNION ALL SELECT 'BAT', 'Biología, Ambiente y Tecnología', 5
+  UNION ALL SELECT 'FI', 'Física', 6
+  UNION ALL SELECT 'QU', 'Química', 7
+  UNION ALL SELECT 'GHSN', 'Geografía, Historia y Soberanía Nacional', 8
+  UNION ALL SELECT 'ITP', 'Innovación Tecnológica y Productiva', 9
+  UNION ALL SELECT 'OV', 'Orientación Vocacional', 10
+) AS datos
+JOIN asignaturas a ON a.nombre = datos.nombre
+WHERE p.codigo = '31060';
+
+
 
 -- =========================
 -- GRADO - ASIGNATURA (N:M)

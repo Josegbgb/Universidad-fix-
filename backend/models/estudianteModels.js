@@ -15,6 +15,8 @@ export class EstudiantesModel {
         e.telefono,
         e.lugar_nacimiento,
         e.entidad_federal,
+        e.sexo,
+        e.fecha_nacimiento,
         COALESCE(g.anio, 'Sin Asignar') AS año,
         COALESCE(g.seccion, 'Sin Asignar') AS seccion
       FROM estudiantes e
@@ -144,13 +146,15 @@ export class EstudiantesModel {
       telefono,
       lugar_nacimiento,
       entidad_federal,
+      sexo,
+      fecha_nacimiento,
       id_usuario,
     } = input;
     // Cambio: registra lugar de nacimiento y entidad federal del estudiante.
     const result = run(
       `INSERT INTO estudiantes
-       (nombre, apellido, cedula, correo, telefono, lugar_nacimiento, entidad_federal, id_usuario)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+       (nombre, apellido, cedula, correo, telefono, lugar_nacimiento, entidad_federal, sexo, fecha_nacimiento, id_usuario)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         nombre,
         apellido,
@@ -159,6 +163,8 @@ export class EstudiantesModel {
         telefono,
         lugar_nacimiento,
         entidad_federal,
+        sexo,
+        fecha_nacimiento,
         id_usuario,
       ],
     );

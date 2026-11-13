@@ -8,6 +8,8 @@ export interface Estudiantes {
   // Cambio: datos oficiales usados por la planilla 31060.
   lugar_nacimiento?: string;
   entidad_federal?: string;
+  sexo?: "M" | "F" | null;
+  fecha_nacimiento?: string | null;
   año: number;
   seccion: string;
   id_estudiante: number;
@@ -38,6 +40,8 @@ export interface EstudianteCreate {
   // Cambio: permite crear y editar datos oficiales de nacimiento.
   lugar_nacimiento?: string;
   entidad_federal?: string;
+  sexo?: "M" | "F";
+  fecha_nacimiento?: string;
 }
 export interface Grados {
   id: number;

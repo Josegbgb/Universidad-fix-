@@ -2,6 +2,7 @@ import { all, get } from "../src/db.js";
 
 const NOTA_MINIMA = 10;
 const MARCA_APROBADA = "\u2713";
+const CODIGO_PLAN_PLANILLA = "31060";
 
 const AREAS = [
   { codigo: "LL", clave: "lengua y literatura" },
@@ -36,6 +37,8 @@ export class PlanillaModel {
          e.cedula,
          e.lugar_nacimiento,
          e.entidad_federal AS ef,
+         e.sexo,
+         e.fecha_nacimiento,
          reg.id AS id_rel_estudiante_grado
        FROM rel_estudiante_grado reg
        INNER JOIN estudiantes e ON e.id = reg.id_estudiante
@@ -51,13 +54,15 @@ export class PlanillaModel {
     const totales = this._inicializarTotales();
     const estudiantes = rows.map((estudiante) => {
       // Cambio: finalizacion usa promedios de los tres lapsos.
+      const notas = {};
       const marcas = this._marcasFinalizacion(
         estudiante,
         id_periodo,
         base.asignaturasPorArea,
+        notas,
       );
       this._sumarTotales(totales, marcas);
-      return { ...estudiante, marcas };
+      return { ...estudiante, marcas, notas };
     });
 
     return this._armarRespuesta("FINAL", base, estudiantes, totales);
@@ -73,7 +78,9 @@ export class PlanillaModel {
          e.apellido,
          e.cedula,
          e.lugar_nacimiento,
-         e.entidad_federal AS ef
+         e.entidad_federal AS ef,
+         e.sexo,
+         e.fecha_nacimiento
        FROM estudiante_asignatura_pendiente eap
        INNER JOIN estudiantes e ON e.id = eap.id_estudiante
        INNER JOIN grados g ON g.id = eap.id_grado_origen
@@ -97,13 +104,15 @@ export class PlanillaModel {
     const totales = this._inicializarTotales();
     const estudiantes = rows.map((estudiante) => {
       // Cambio: en revision las materias que no fueron a revision quedan aprobadas.
+      const notas = {};
       const marcas = this._marcasRevision(
         estudiante.id_estudiante,
         id_periodo,
         base.asignaturasPorArea,
+        notas,
       );
       this._sumarTotales(totales, marcas);
-      return { ...estudiante, marcas };
+      return { ...estudiante, marcas, notas };
     });
 
     return this._armarRespuesta(
@@ -123,10 +132,12 @@ export class PlanillaModel {
       `SELECT DISTINCT
          e.id AS id_estudiante,
          e.nombre,
-         e.apellido,
+         e.apellido, 
          e.cedula,
          e.lugar_nacimiento,
-         e.entidad_federal AS ef
+         e.entidad_federal AS ef,
+         e.sexo,
+         e.fecha_nacimiento
        FROM estudiante_asignatura_pendiente eap
        INNER JOIN estudiantes e ON e.id = eap.id_estudiante
        INNER JOIN grados go ON go.id = eap.id_grado_origen
@@ -151,15 +162,17 @@ export class PlanillaModel {
     const totales = this._inicializarTotales();
     const estudiantes = rows.map((estudiante) => {
       // Cambio: pendientes solo marca las materias activas en la fase.
+      const notas = {};
       const marcas = this._marcasPendiente(
         estudiante.id_estudiante,
         id_periodo,
         base.grado.seccion === "U" ? null : id_grado,
         fase,
         base.asignaturasPorArea,
+        notas,
       );
       this._sumarTotales(totales, marcas);
-      return { ...estudiante, marcas };
+      return { ...estudiante, marcas, notas };
     });
 
     return this._armarRespuesta(
@@ -175,6 +188,10 @@ export class PlanillaModel {
       id_periodo,
     ]);
     if (!periodo) throw new Error("PERIODO_NO_ENCONTRADO");
+        // Cambio: la plantilla oficial solo sirve para períodos que usaron el plan 31060.
+    if (periodo.codigo_plan !== CODIGO_PLAN_PLANILLA) {
+      throw new Error("PLAN_NO_HABILITADO");
+    }
 
     const grado = get(`SELECT * FROM grados WHERE id = ?`, [id_grado]);
     if (!grado) throw new Error("GRADO_NO_ENCONTRADO");
@@ -231,7 +248,12 @@ export class PlanillaModel {
     return { periodo, grado, asignaturasPorArea, profesores };
   }
 
-  static _marcasFinalizacion(estudiante, id_periodo, asignaturasPorArea) {
+  static _marcasFinalizacion(
+    estudiante,
+    id_periodo,
+    asignaturasPorArea,
+    notas = {},
+  ) {
     const marcas = {};
     // Cambio: repitentes solo cursan materias reprobadas; las demas son NC.
     const materiasRepetidas = this._getMateriasRepetidas(
@@ -256,13 +278,22 @@ export class PlanillaModel {
         asignatura.id_rel_grado_asignatura,
         id_periodo,
       );
-      marcas[area.codigo] = this._marcaDesdeDefinitiva(definitiva);
+      // Cambio: la planilla muestra la definitiva en vez de la marca.
+      notas[area.codigo] =
+        definitiva && definitiva.lapsos_con_nota > 0
+          ? String(Number(Number(definitiva.definitiva).toFixed(2)))
+          : "";
     }
 
     return marcas;
   }
 
-  static _marcasRevision(id_estudiante, id_periodo, asignaturasPorArea) {
+  static _marcasRevision(
+    id_estudiante,
+    id_periodo,
+    asignaturasPorArea,
+    notas = {},
+  ) {
     const pendientes = this._getPendientesPorAsignatura(
       id_estudiante,
       id_periodo,
@@ -281,6 +312,7 @@ export class PlanillaModel {
       marcas[area.codigo] = pendiente
         ? this._marcaDesdePendiente(pendiente)
         : MARCA_APROBADA;
+      if (pendiente) notas[area.codigo] = this._notaDesdePendiente(pendiente);
     }
 
     return marcas;
@@ -292,6 +324,7 @@ export class PlanillaModel {
     id_grado,
     fase,
     asignaturasPorArea,
+    notas = {},
   ) {
     const pendientes = this._getPendientesPorAsignatura(
       id_estudiante,
@@ -309,6 +342,7 @@ export class PlanillaModel {
       marcas[area.codigo] = pendiente
         ? this._marcaDesdePendiente(pendiente)
         : "";
+      if (pendiente) notas[area.codigo] = this._notaDesdePendiente(pendiente);
     }
 
     return marcas;
@@ -486,6 +520,15 @@ export class PlanillaModel {
   static _marcaDesdeDefinitiva(definitiva) {
     if (!definitiva || definitiva.lapsos_con_nota === 0) return "I";
     return definitiva.definitiva >= NOTA_MINIMA ? MARCA_APROBADA : "X";
+  }
+
+    // Cambio: IN se muestra como "IN" y es distinto de 0; sin nota queda "I".
+  static _notaDesdePendiente(pendiente) {
+    if (pendiente.inasistente) return "IN";
+    if (pendiente.nota_obtenida === null || pendiente.nota_obtenida === undefined) {
+      return "I";
+    }
+    return String(Number(pendiente.nota_obtenida));
   }
 
   static _marcaDesdePendiente(pendiente) {

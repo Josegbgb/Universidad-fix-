@@ -1,4 +1,10 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useMemo,
+  useState,
+  useCallback,
+  type ReactNode
+} from "react";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
@@ -23,6 +29,9 @@ import AddIcon from "@mui/icons-material/Add";
 import PowerSettingsNewIcon from "@mui/icons-material/PowerSettingsNew";
 import type { Grados } from "@/interfaces/interface";
 import { obtenerGrados } from "@/api/grados";
+import { CODIGO_PLAN_PLANILLA } from "@/api/planesEstudio";
+
+
 import Snackbar from "@mui/material/Snackbar";
 import {
   activarPeriodo,
@@ -33,7 +42,7 @@ import {
   type FasePeriodo,
   type PeriodoEscolar,
   type PeriodoResumen,
-  type abrirRevisionEspecial,
+  abrirRevisionEspecial,
 } from "@/api/periodos";
 import {
   cerrarFinalizacion,
@@ -56,7 +65,9 @@ import {
 import type { PlanillaFasePendiente } from "@/api/planilla";
 import {
   exportarPlanillaPeriodo,
+  exportarPlanillasPeriodoMasivo,
   getMensajeErrorExportacion,
+  type PeriodReportRequest,
 } from "@/utils/periodReportExport";
 
 type AcademicMode = "finalizacion" | "revision" | "pendiente";
@@ -134,11 +145,43 @@ export default function AcademicProcess({
   const [mensaje, setMensaje] = useState("");
   const [error, setError] = useState("");
   const [errorNota, setErrorNota] = useState("");
+ 
   const [nuevoPeriodo, setNuevoPeriodo] = useState({
     nombre: sugerirNombrePeriodo(),
     fecha_inicio: "",
     fecha_fin: "",
   });
+
+
+  const cargarTrabajo = useCallback(async () => {
+  if (!periodoId) return;
+
+  setLoading(true);
+  setError("");
+
+  try {
+    const id = Number(periodoId);
+
+    if (mode === "finalizacion") {
+      setRows(await obtenerEstudiantesFinalizacion(id));
+    }
+
+    if (mode === "revision") {
+      setRows(await obtenerEstudiantesRevision(id));
+    }
+
+    if (mode === "pendiente") {
+      setRows(await obtenerEstudiantesPendientes(id, fasePendiente));
+    }
+
+  } catch (err) {
+    setRows([]);
+    setError(err instanceof Error ? err.message : "ERROR_CARGA");
+
+  } finally {
+    setLoading(false);
+  }
+}, [periodoId, mode, fasePendiente]);
 
   useEffect(() => {
     cargarBase();
@@ -149,10 +192,15 @@ export default function AcademicProcess({
     cargarResumen(Number(periodoId));
   }, [periodoId]);
 
-  useEffect(() => {
-    if (!periodoId) return;
-    cargarTrabajo();
-  }, [periodoId, mode, fasePendiente]);
+
+
+
+useEffect(() => {
+  if (!periodoId) return;
+
+  cargarTrabajo();
+
+}, [periodoId, mode, fasePendiente, cargarTrabajo]);
     // Cambio: recarga los grados cuando se crea, elimina, habilita o deshabilita uno
   useEffect(() => {
     if (refreshKey === 0) return;
@@ -228,6 +276,8 @@ export default function AcademicProcess({
   );
   const hayPeriodoActivo = periodos.some((periodo) => periodo.activo === 1);
   const faseAbierta = Boolean(faseActual?.abierta);
+    // Cambio: la planilla oficial solo funciona con el plan 31060 habilitado.
+  const planHabilitado = periodoSeleccionado?.codigo_plan === CODIGO_PLAN_PLANILLA;
     const especialFase = resumen?.fases.find(
     (item: FasePeriodo) => item.fase === "revision_especial",
   );
@@ -306,29 +356,6 @@ export default function AcademicProcess({
       setResumen(await obtenerResumenPeriodo(idPeriodo));
     } catch (err) {
       setError(err instanceof Error ? err.message : "ERROR_RESUMEN");
-    }
-  }
-
-  async function cargarTrabajo() {
-    if (!periodoId) return;
-    setLoading(true);
-    setError("");
-    try {
-      const id = Number(periodoId);
-      if (mode === "finalizacion") {
-        setRows(await obtenerEstudiantesFinalizacion(id));
-      }
-      if (mode === "revision") {
-        setRows(await obtenerEstudiantesRevision(id));
-      }
-      if (mode === "pendiente") {
-        setRows(await obtenerEstudiantesPendientes(id, fasePendiente));
-      }
-    } catch (err) {
-      setRows([]);
-      setError(err instanceof Error ? err.message : "ERROR_CARGA");
-    } finally {
-      setLoading(false);
     }
   }
 
@@ -446,7 +473,28 @@ export default function AcademicProcess({
       setError(getMensajeErrorExportacion(err));
     }
   }
+  async function exportarTodo() {
+    if (!periodoId || gradosDisponibles.length === 0) return;
+    setError("");
 
+    try {
+      // Cambio: una planilla por grado de la fase actual, todas en un solo documento.
+      const requests: PeriodReportRequest[] = gradosDisponibles.map((grado) =>
+        mode === "pendiente"
+          ? {
+              tipo: "pendiente",
+              idPeriodo: Number(periodoId),
+              idGrado: grado.id,
+              fase: fasePendiente,
+            }
+          : { tipo: mode, idPeriodo: Number(periodoId), idGrado: grado.id },
+      );
+
+      await exportarPlanillasPeriodoMasivo(requests);
+    } catch (err) {
+      setError(getMensajeErrorExportacion(err));
+    }
+  }
   return (
     <Box>
       {mode !== "finalizacion" ? renderGradoCards() : null}
@@ -562,14 +610,26 @@ export default function AcademicProcess({
             </Select>
           </FormControl>
 
-          <Button
-            variant="outlined"
-            startIcon={<PrintIcon />}
-            disabled={!periodoId || !gradoId}
-            onClick={exportar}
-          >
-            Exportar
-          </Button>
+          {planHabilitado ? (
+            <Button
+              variant="outlined"
+              startIcon={<PrintIcon />}
+              disabled={!periodoId || !gradoId}
+              onClick={exportar}
+            >
+              Exportar
+            </Button>
+          ) : null}
+          {planHabilitado ? (
+            <Button
+              variant="outlined"
+              startIcon={<PrintIcon />}
+              disabled={!periodoId || gradosDisponibles.length === 0}
+              onClick={exportarTodo}
+            >
+              Exportar todo
+            </Button>
+          ) : null}
           {puedeAbrirEspecial ? (
             <Button
               variant="outlined"

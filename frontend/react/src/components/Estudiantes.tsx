@@ -310,6 +310,8 @@ function EstudiantesComponent() {
             telefono={est.telefono}
             lugar_nacimiento={est.lugar_nacimiento}
             entidad_federal={est.entidad_federal}
+            sexo={est.sexo}
+            fecha_nacimiento={est.fecha_nacimiento}
             id_grado={1}
             buttonProps={{ size: "small", sx: { minWidth: 0, p: 0.5 } }}
           />

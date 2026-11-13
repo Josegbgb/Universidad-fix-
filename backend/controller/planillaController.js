@@ -5,7 +5,13 @@ const ERRORES_400 = [
   "PERIODO_NO_ENCONTRADO",
   "GRADO_NO_ENCONTRADO",
   "FASE_INVALIDA",
+  "PLAN_NO_HABILITADO",
 ];
+
+const MENSAJES_ERROR = {
+  PLAN_NO_HABILITADO:
+    "Este período no usa el plan de estudio 31060, la planilla no está disponible.",
+};
 
 export class PlanillaController {
   static getFinalizacion(req, res) {
@@ -52,6 +58,11 @@ export class PlanillaController {
 
   static _error(res, error) {
     const status = ERRORES_400.includes(error.message) ? 400 : 500;
-    return res.status(status).json(jsonResponse(status, { error: error.message }));
+    return res.status(status).json(
+      jsonResponse(status, {
+        error: error.message,
+        mensaje: MENSAJES_ERROR[error.message],
+      }),
+    );
   }
 }

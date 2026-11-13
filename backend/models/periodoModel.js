@@ -69,8 +69,8 @@ export class PeriodoModel {
     // Cambio: el periodo no crea estructura academica; solo inicializa sus fases.
     const crearPeriodo = transaction(() => {
       const result = run(
-        `INSERT INTO periodos_escolares (nombre, fecha_inicio, fecha_fin, activo, cerrado)
-         VALUES (?, ?, ?, 1, 0)`,
+        `INSERT INTO periodos_escolares (nombre, fecha_inicio, fecha_fin, activo, cerrado, codigo_plan)
+         VALUES (?, ?, ?, 1, 0, (SELECT codigo FROM planes_estudio WHERE activo = 1 LIMIT 1))`,
         [nombre, fecha_inicio ?? null, fecha_fin ?? null],
       );
 
@@ -295,9 +295,9 @@ export class PeriodoModel {
       );
 
       const nuevo = run(
-        `INSERT INTO periodos_escolares (nombre, activo, cerrado)
-         VALUES (?, 1, 0)`,
-        [nuevoNombre],
+        `INSERT INTO periodos_escolares (nombre, activo, cerrado, codigo_plan)
+         VALUES (?, 1, 0, ?)`,
+        [nuevoNombre, periodo.codigo_plan ?? null],
       );
       const id_nuevo_periodo = nuevo.lastInsertRowid;
       resultados.periodoNuevo.id = id_nuevo_periodo;

@@ -25,7 +25,7 @@ export class RelacionGradoAsignaturaModel {
         ON rga.id = rap.id_rel_grado_asignatura 
         AND rap.deleted_at IS NULL
       LEFT JOIN profesores p ON rap.id_profesor = p.id
-      WHERE g.anio = ? AND g.activo = 1     -- Cambio: oculta grados deshabilitados
+      WHERE g.anio = ? AND g.activo = 1 AND g.seccion <> 'U'     -- Cambio: oculta grados deshabilitados
       ORDER BY a.nombre;
     `;
       return all(sql, [anio]);
@@ -53,7 +53,7 @@ export class RelacionGradoAsignaturaModel {
       ON rga.id = rap.id_rel_grado_asignatura 
       AND rap.deleted_at IS NULL
     LEFT JOIN profesores p ON rap.id_profesor = p.id
-    WHERE g.activo = 1                      -- Cambio: oculta grados deshabilitados
+    WHERE g.activo = 1 AND g.seccion <> 'U'                      -- Cambio: oculta grados deshabilitados
     ORDER BY g.anio, g.seccion;
   `;
     return all(sql);

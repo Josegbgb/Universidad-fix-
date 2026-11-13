@@ -10,6 +10,9 @@ import {
   obtenerPlanillaPendiente,
   obtenerPlanillaRevision,
 } from "../api/planilla";
+// Cambio: Vite devuelve el contenido real con ?raw (fetch devolvía un módulo JS).
+import templatePeriodsHtml from "../../templatePeriods.html?raw";
+import templateStyleCss from "../../TemplateStyle.css?raw";
 
 const AREAS: Array<{ codigo: AreaCodigo; nombre: string }> = [
   { codigo: "LL", nombre: "Lengua y Literatura" },
@@ -25,10 +28,10 @@ const AREAS: Array<{ codigo: AreaCodigo; nombre: string }> = [
 ];
 
 const DEFAULT_ROWS_PER_PAGE = 35;
-const DEFAULT_LOGO_URL = "/LOGO_LICEO.png";
+// Cambio: logo del Ministerio en el encabezado de la planilla.
+const DEFAULT_LOGO_URL = "/public/MinisterioDelPoderPopular.png";
 const EMPTY_STUDENT_CELL = "***";
-const TEMPLATE_URL = new URL("../../templatePeriods.html", import.meta.url).href;
-const STYLES_URL = new URL("../../newstyles.css", import.meta.url).href;
+
 
 export type InstitucionPlanilla = {
   codigo: string;
@@ -93,25 +96,28 @@ const DEFAULT_INSTITUCION: InstitucionPlanilla = {
 };
 
 export async function buildPeriodReportHtml(
-  reporte: PlanillaReporte,
+  reporte: PlanillaReporte | PlanillaReporte[],
   options: PeriodReportOptions = {},
 ) {
-  const [template, css] = await Promise.all([
-    fetchText(TEMPLATE_URL),
-    fetchText(STYLES_URL),
-  ]);
+  const template = templatePeriodsHtml;
+  const css = templateStyleCss;
 
   const fixedTemplate = normalizarMojibake(template);
   const parser = new DOMParser();
   const rowsPerPage = options.filasPorPagina ?? DEFAULT_ROWS_PER_PAGE;
-  const chunks = chunk(reporte.estudiantes, rowsPerPage);
-  const paginas = chunks.length > 0 ? chunks : [[]];
+  // Cambio: genera las hojas de cada reporte (grado) una detrás de otra.
+  const reportes = Array.isArray(reporte) ? reporte : [reporte];
 
-  const sheets = paginas.map((estudiantes, index) => {
-    const doc = parser.parseFromString(fixedTemplate, "text/html");
-    rellenarPlantilla(doc, reporte, estudiantes, index, rowsPerPage, options);
-    const sheet = doc.querySelector(".sheet");
-    return sheet?.outerHTML ?? "";
+  const sheets = reportes.flatMap((rep) => {
+    const chunks = chunk(rep.estudiantes, rowsPerPage);
+    const paginas = chunks.length > 0 ? chunks : [[]];
+
+    return paginas.map((estudiantes, index) => {
+      const doc = parser.parseFromString(fixedTemplate, "text/html");
+      rellenarPlantilla(doc, rep, estudiantes, index, rowsPerPage, options);
+      const sheet = doc.querySelector(".sheet");
+      return sheet?.outerHTML ?? "";
+    });
   });
 
   const shell = parser.parseFromString(fixedTemplate, "text/html");
@@ -127,7 +133,7 @@ export async function buildPeriodReportHtml(
 }
 
 export async function abrirPlanillaParaImprimir(
-  reporte: PlanillaReporte,
+  reporte: PlanillaReporte | PlanillaReporte[],
   options: PeriodReportOptions = {},
   printTarget?: ExportTarget,
 ) {
@@ -160,6 +166,35 @@ export async function exportarPlanillaPeriodo(request: PeriodReportRequest) {
   }
 }
 
+export async function exportarPlanillasPeriodoMasivo(
+  requests: PeriodReportRequest[],
+) {
+  // Cambio: exporta en un solo documento la planilla de todos los grados pedidos.
+  const printTarget = abrirDestinoExportacion();
+  escribirDocumento(printTarget, buildExportLoadingHtml());
+
+  try {
+    const reportes: PlanillaReporte[] = [];
+
+    for (const request of requests) {
+      const reporte = await obtenerReportePorTipo(request);
+      // Un grado sin estudiantes en la fase no genera hoja.
+      if (reporte.estudiantes.length > 0) reportes.push(reporte);
+    }
+
+    if (reportes.length === 0) throw new Error("SIN_DATOS_PARA_EXPORTAR");
+
+    await abrirPlanillaParaImprimir(
+      reportes,
+      requests[0]?.options,
+      printTarget,
+    );
+  } catch (error) {
+    escribirDocumento(printTarget, buildExportErrorHtml(error));
+    throw error;
+  }
+}
+
 export function getMensajeErrorExportacion(error: unknown) {
   const message = error instanceof Error ? error.message : String(error);
   if (message === "VENTANA_EXPORTACION_BLOQUEADA") {
@@ -170,6 +205,9 @@ export function getMensajeErrorExportacion(error: unknown) {
   }
   if (message.startsWith("NO_SE_PUDO_CARGAR_PLANTILLA")) {
     return "No se pudo cargar la plantilla oficial de exportacion.";
+  }
+  if (message === "SIN_DATOS_PARA_EXPORTAR") {
+    return "No hay estudiantes en esta fase para exportar.";
   }
   if (message === "GRADO_NO_ENCONTRADO") {
     return "No se encontro el grado seleccionado para exportar.";
@@ -336,7 +374,13 @@ function setEstudiantes(
     }
 
     for (const area of AREAS) {
-      appendCell(doc, row, studentCell(estudiante?.marcas?.[area.codigo]));
+      appendCell(
+        doc,
+        row,
+        studentCell(
+          estudiante?.notas?.[area.codigo] || estudiante?.marcas?.[area.codigo],
+        ),
+      );
     }
 
     tbody.appendChild(row);
@@ -499,11 +543,6 @@ function studentCell(value: unknown) {
   return value;
 }
 
-async function fetchText(url: string) {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`NO_SE_PUDO_CARGAR_PLANTILLA_${res.status}`);
-  return res.text();
-}
 
 function normalizar(value: string) {
   return value

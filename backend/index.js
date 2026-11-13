@@ -23,6 +23,7 @@ import { finalizacionRouter } from "./routes/finalizacionRoutes.js";
 import { revisionRouter } from "./routes/revisionRoutes.js";
 import { pendienteRouter } from "./routes/pendienteRoutes.js";
 import { planillaRouter } from "./routes/planillaRoutes.js";
+import { planEstudioRouter } from "./routes/planEstudioRoutes.js";
 import { telegramRouter } from "./routes/telegramRoutes.js";
 import { authenticate, authorize } from "./src/middleware/auth.js";
 import { TelegramService } from "./services/telegramService.js";
@@ -79,6 +80,7 @@ app.use("/finalizaciones", ...soloAdmin, finalizacionRouter);
 app.use("/revision", revisionRouter);
 app.use("/pendientes", pendienteRouter);
 app.use("/planilla", ...soloAdmin, planillaRouter);
+app.use("/planes-estudio", ...soloAdmin, planEstudioRouter);
 app.use("/telegram", telegramRouter);
 
 // Cambio: inicializa Telegram en polling local si TELEGRAM_BOT_TOKEN existe.

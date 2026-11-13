@@ -280,6 +280,8 @@ export default function Grado() {
               telefono={est.telefono}
               lugar_nacimiento={est.lugar_nacimiento}
               entidad_federal={est.entidad_federal}
+              sexo={est.sexo}
+              fecha_nacimiento={est.fecha_nacimiento}
               id_grado={id_grado}
               buttonProps={{
                 size: "medium",

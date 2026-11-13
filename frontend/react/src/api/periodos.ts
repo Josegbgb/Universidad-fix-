@@ -7,6 +7,7 @@ export type PeriodoEscolar = {
   nombre: string;
   activo: number;
   cerrado: number;
+  codigo_plan?: string | null;
   fecha_inicio?: string | null;
   fecha_fin?: string | null;
 };

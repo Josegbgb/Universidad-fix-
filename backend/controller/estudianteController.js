@@ -57,6 +57,8 @@ export class EstudiantesController {
       telefono,
       lugar_nacimiento,
       entidad_federal,
+      sexo,
+      fecha_nacimiento,
     } = result.data;
 
     try {
@@ -101,6 +103,9 @@ export class EstudiantesController {
             // Cambio: datos oficiales de nacimiento para planillas.
             lugar_nacimiento,
             entidad_federal,
+            // Cambio: datos requeridos por la planilla 31060.
+            sexo,
+            fecha_nacimiento,
 
             id_usuario: user.id,
           },

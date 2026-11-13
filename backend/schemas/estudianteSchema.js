@@ -61,6 +61,26 @@ const studentSchema = z
       .trim()
       .min(2, { message: "Entidad Federal demasiado corta" })
       .max(60, { message: "Entidad Federal demasiado larga" }),
+    sexo: z.enum(["M", "F"], { message: "Sexo debe ser M o F" }),
+    fecha_nacimiento: z
+      .string({
+        invalid_type_error: "Fecha de nacimiento debe ser texto",
+        required_error: "Fecha de nacimiento es obligatoria",
+      })
+      .regex(/^\d{4}-\d{2}-\d{2}$/, {
+        message: "Fecha de nacimiento debe tener formato AAAA-MM-DD",
+      })
+      .refine(
+        (value) => {
+          const fecha = new Date(value);
+          return (
+            !Number.isNaN(fecha.getTime()) &&
+            fecha.toISOString().slice(0, 10) === value &&
+            fecha <= new Date()
+          );
+        },
+        { message: "Fecha de nacimiento inválida" },
+      ),
   })
   .strict();
 

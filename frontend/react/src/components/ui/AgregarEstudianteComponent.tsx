@@ -5,7 +5,13 @@ import Button from "react-bootstrap/Button";
 import Typography from "@mui/material/Typography";
 
 import Modal from "@mui/material/Modal";
-import { useForm, Controller } from "react-hook-form";
+import {
+  useForm,
+  Controller,
+  type Control,
+  type FieldErrors,
+  type UseFormRegister,
+} from "react-hook-form";
 import {
   actualizarEstudiante,
   crear_estudiante,
@@ -14,6 +20,7 @@ import {
 } from "../../api/estudiantes.ts";
 import estilo from "../../styles/grados.module.css";
 import TextField from "@mui/material/TextField";
+import MenuItem from "@mui/material/MenuItem";
 import {
   crear_rel_representante_estudiante,
   crearRepresentantes,
@@ -53,6 +60,8 @@ interface BasicModalProps {
   telefono?: string;
   lugar_nacimiento?: string;
   entidad_federal?: string;
+  sexo?: string | null;
+  fecha_nacimiento?: string | null;
   onSuccess?: () => void;
   id_grado: number;
   buttonProps?: React.ComponentProps<typeof ButtonMUI>;
@@ -69,6 +78,8 @@ interface FormProps {
   telefono?: string;
   lugar_nacimiento?: string;
   entidad_federal?: string;
+  sexo?: string | null;
+  fecha_nacimiento?: string | null;
 }
 //
 const estudiantesCampos = [
@@ -112,6 +123,59 @@ function Dato({ label, value }: { label: string; value?: string | number }) {
   );
 }
 
+// Cambio: sexo (desplegable) y fecha de nacimiento (selector) para la planilla 31060.
+function CamposSexoFecha({
+  control,
+  register,
+  errors,
+  requerido,
+}: {
+  control: Control<Record<string, any>>;
+  register: UseFormRegister<Record<string, any>>;
+  errors: FieldErrors<Record<string, any>>;
+  requerido: boolean;
+}) {
+  const errorSexo = (errors.estudiante as any)?.sexo;
+  const errorFecha = (errors.estudiante as any)?.fecha_nacimiento;
+  const hoy = new Date().toISOString().slice(0, 10);
+
+  return (
+    <>
+      <Controller
+        name="estudiante.sexo"
+        control={control}
+        defaultValue=""
+        rules={requerido ? { required: "Este campo es obligatorio" } : {}}
+        render={({ field }) => (
+          <TextField
+            {...field}
+            select
+            size="small"
+            label="Sexo"
+            error={!!errorSexo}
+            helperText={errorSexo?.message as string}
+          >
+            <MenuItem value="M">Masculino (M)</MenuItem>
+            <MenuItem value="F">Femenino (F)</MenuItem>
+          </TextField>
+        )}
+      />
+      <TextField
+        type="date"
+        size="small"
+        label="Fecha de nacimiento"
+        InputLabelProps={{ shrink: true }}
+        inputProps={{ min: "1950-01-01", max: hoy }}
+        error={!!errorFecha}
+        helperText={errorFecha?.message as string}
+        {...register("estudiante.fecha_nacimiento", {
+          ...(requerido && { required: "Este campo es obligatorio" }),
+        })}
+      />
+    </>
+  );
+}
+
 export function Form({
   id_to_rel,
   id_estudiante,
@@ -124,6 +188,8 @@ export function Form({
   telefono,
   lugar_nacimiento,
   entidad_federal,
+  sexo,
+  fecha_nacimiento,
 }: FormProps) {
   const {
     register,
@@ -170,6 +236,10 @@ export function Form({
       }),
       ...(data.estudiante?.entidad_federal && {
         entidad_federal: data.estudiante.entidad_federal,
+      }),
+      ...(data.estudiante?.sexo && { sexo: data.estudiante.sexo }),
+      ...(data.estudiante?.fecha_nacimiento && {
+        fecha_nacimiento: data.estudiante.fecha_nacimiento,
       }),
     };
     const representanteObject1 = {
@@ -453,6 +523,12 @@ export function Form({
                   />
                 );
               })}
+              <CamposSexoFecha
+                control={control}
+                register={register}
+                errors={errors}
+                requerido={false}
+              />
             </Box>
           </Box>
 
@@ -490,6 +566,11 @@ export function Form({
               <Dato label="Teléfono" value={telefono} />
               <Dato label="Lugar de nacimiento" value={lugar_nacimiento} />
               <Dato label="Entidad Federal" value={entidad_federal} />
+              <Dato label="Sexo" value={sexo ?? undefined} />
+              <Dato
+                label="Fecha de nacimiento"
+                value={fecha_nacimiento ?? undefined}
+              />
             </Box>
           </Box>
           {showError && (
@@ -604,6 +685,12 @@ export function Form({
                 />
               );
             })}
+            <CamposSexoFecha
+              control={control}
+              register={register}
+              errors={errors}
+              requerido
+            />
           </Box>
         </Box>
         <RepresentanteAutocomplete
@@ -886,6 +973,8 @@ export default function BasicModal({
   telefono,
   lugar_nacimiento,
   entidad_federal,
+  sexo,
+  fecha_nacimiento,
   onSuccess,
   id_grado,
   buttonProps,
@@ -925,6 +1014,8 @@ export default function BasicModal({
               telefono={telefono}
               lugar_nacimiento={lugar_nacimiento}
               entidad_federal={entidad_federal}
+              sexo={sexo}
+              fecha_nacimiento={fecha_nacimiento}
             />
           </Box>
         </Modal>
