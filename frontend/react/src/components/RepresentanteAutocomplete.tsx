@@ -18,8 +18,13 @@ export default function RepresentanteAutocomplete({
 
   React.useEffect(() => {
     async function cargar() {
-      const reps = await obtenerRepresentantes();
-      setOptions(reps);
+      const reps: Representantes[] = await obtenerRepresentantes();
+      // Cambio: el endpoint trae una fila por estudiante; se deja una sola por representante.
+      setOptions(
+        reps.filter(
+          (rep, index) => reps.findIndex((r) => r.id === rep.id) === index,
+        ),
+      );
     }
 
     cargar();

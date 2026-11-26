@@ -15,11 +15,11 @@ import InputLabel from "@mui/material/InputLabel";
 import MenuItem from "@mui/material/MenuItem";
 import Select from "@mui/material/Select";
 import Stack from "@mui/material/Stack";
-import Table from "@mui/material/Table";
-import TableBody from "@mui/material/TableBody";
-import TableCell from "@mui/material/TableCell";
-import TableHead from "@mui/material/TableHead";
-import TableRow from "@mui/material/TableRow";
+import Avatar from "@mui/material/Avatar";
+import IconButton from "@mui/material/IconButton";
+import InputAdornment from "@mui/material/InputAdornment";
+import SearchIcon from "@mui/icons-material/Search";
+import CloseIcon from "@mui/icons-material/Close";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import PrintIcon from "@mui/icons-material/Print";
@@ -125,6 +125,26 @@ function ordenarGrados(a: GradoTrabajo, b: GradoTrabajo) {
   return a.seccion.localeCompare(b.seccion);
 }
 
+
+// Cambio: normaliza texto (sin tildes ni mayúsculas) para el buscador.
+function normalizarTexto(valor: unknown) {
+  return String(valor ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+}
+
+// Cambio: IN es distinto de sin nota; solo cuenta como "sin nota" si no hay nota ni IN.
+function materiaSinNota(materia: {
+  nota_obtenida: number | null;
+  inasistente?: number;
+}) {
+  return (
+    !materia.inasistente &&
+    (materia.nota_obtenida === null || materia.nota_obtenida === undefined)
+  );
+}
+
 export default function AcademicProcess({
   mode,
   hideTitle = false,
@@ -145,6 +165,10 @@ export default function AcademicProcess({
   const [mensaje, setMensaje] = useState("");
   const [error, setError] = useState("");
   const [errorNota, setErrorNota] = useState("");
+
+    // Cambio: buscador y filtro rápido para cargar notas.
+  const [busqueda, setBusqueda] = useState("");
+  const [soloSinNota, setSoloSinNota] = useState(false);
  
   const [nuevoPeriodo, setNuevoPeriodo] = useState({
     nombre: sugerirNombrePeriodo(),
@@ -240,6 +264,27 @@ useEffect(() => {
     if (!gradoId) return [];
     return rows.filter((estudiante) => estudiante.id_grado === gradoId);
   }, [gradoId, rows]);
+
+
+  // Cambio: filtra los estudiantes del grado por texto y por notas faltantes.
+  const rowsFiltradas = useMemo(() => {
+    const texto = normalizarTexto(busqueda).trim();
+
+    return rowsVisibles.filter((estudiante) => {
+      if (soloSinNota && "materias" in estudiante) {
+        if (!estudiante.materias.some((materia) => materiaSinNota(materia))) {
+          return false;
+        }
+      }
+
+      if (!texto) return true;
+
+      const base = normalizarTexto(
+        `${estudiante.nombre} ${estudiante.apellido} ${estudiante.cedula}`,
+      );
+      return texto.split(/\s+/).every((parte) => base.includes(parte));
+    });
+  }, [rowsVisibles, busqueda, soloSinNota]);
 
   useEffect(() => {
     if (gradosDisponibles.length === 0) {
@@ -413,40 +458,53 @@ useEffect(() => {
     });
   }
 
-  async function guardarNota(materia: MateriaRevision | MateriaPendiente) {
-    const value = notas[materia.id];
-    if (value === undefined) return;
 
-    if (value === "") {
-      cancelarEdicion(materia.id);
-      return;
-    }
 
-          // Cambio: acepta "IN" (inasistente) además de notas de 0 a 20.
-    const nota: number | "IN" =
-      value.trim().toUpperCase() === "IN" ? "IN" : Number(value);
-    if (nota !== "IN" && (Number.isNaN(nota) || nota < 0 || nota > 20)) {
-      setErrorNota("Valor inválido. Debe ser un número entre 0 y 20, o IN");
-      cancelarEdicion(materia.id);
-      return;
-    }
+async function guardarNota(
+  materia: MateriaRevision | MateriaPendiente,
+  valorInput?: string,
+): Promise<boolean> {
+  const value = valorInput ?? notas[materia.id];
 
-    setLoading(true);
-    setError("");
-    try {
-      if (mode === "revision") await registrarNotaRevision(materia.id, nota);
-      if (mode === "pendiente") {
-        await registrarNotaPendiente(materia.id, nota, fasePendiente);
-      }
-      cancelarEdicion(materia.id);
-      await cargarTrabajo();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "ERROR_NOTA");
-      cancelarEdicion(materia.id);
-    } finally {
-      setLoading(false);
-    }
+  if (value === undefined || value.trim() === "") {
+    return false;
   }
+
+  const texto = value.trim().toUpperCase();
+  const nota: number | "IN" = texto === "IN" ? "IN" : Number(texto);
+
+  if (
+    nota !== "IN" &&
+    (!Number.isFinite(nota) || nota < 0 || nota > 20)
+  ) {
+    setErrorNota("Valor inválido. Debe ser un número entre 0 y 20, o IN");
+    return false;
+  }
+
+  setLoading(true);
+  setError("");
+  setErrorNota("");
+
+  try {
+    if (mode === "revision") {
+      await registrarNotaRevision(materia.id, nota);
+    } else if (mode === "pendiente") {
+      await registrarNotaPendiente(materia.id, nota, fasePendiente);
+    }
+
+    cancelarEdicion(materia.id);
+    await cargarTrabajo();
+
+    return true;
+  } catch (err) {
+    setError(err instanceof Error ? err.message : "ERROR_NOTA");
+    return false;
+  } finally {
+    setLoading(false);
+  }
+}
+
+
 
   async function exportar() {
     if (!periodoId || !gradoId) return;
@@ -742,40 +800,134 @@ useEffect(() => {
 
       {children}
 
-      <Table size="small">
-        <TableHead>
-          <TableRow>
-            <TableCell>Estudiante</TableCell>
-            <TableCell>Cedula</TableCell>
-            <TableCell>Estado</TableCell>
-          </TableRow>
-        </TableHead>
-        <TableBody>
-          {rowsVisibles.map((estudiante) => (
-            <TableRow key={estudiante.id_estudiante} hover>
-              <TableCell>
-                {estudiante.apellido} {estudiante.nombre}
-              </TableCell>
-              <TableCell>{estudiante.cedula}</TableCell>
-              <TableCell>
-                <Stack spacing={1}>
-                  <Chip size="small" label={estadoEstudiante(estudiante)} />
-                  {renderMaterias(estudiante)}
+      {/* Cambio: buscador + filtro rápido */}
+      <Stack
+        direction={{ xs: "column", sm: "row" }}
+        spacing={1.5}
+        alignItems={{ xs: "stretch", sm: "center" }}
+        sx={{ mb: 2 }}
+      >
+        <TextField
+          size="small"
+          placeholder="Buscar por nombre, apellido o cédula"
+          value={busqueda}
+          onChange={(event) => setBusqueda(event.target.value)}
+          sx={{ width: { xs: "100%", sm: 380 } }}
+          InputProps={{
+            startAdornment: (
+              <InputAdornment position="start">
+                <SearchIcon fontSize="small" />
+              </InputAdornment>
+            ),
+            endAdornment: busqueda ? (
+              <InputAdornment position="end">
+                <IconButton size="small" onClick={() => setBusqueda("")}>
+                  <CloseIcon fontSize="small" />
+                </IconButton>
+              </InputAdornment>
+            ) : null,
+          }}
+        />
+        {mode !== "finalizacion" ? (
+          <Chip
+            clickable
+            color={soloSinNota ? "primary" : "default"}
+            variant={soloSinNota ? "filled" : "outlined"}
+            label="Solo con notas por cargar"
+            onClick={() => setSoloSinNota((actual) => !actual)}
+          />
+        ) : null}
+        <Typography
+          variant="body2"
+          color="text.secondary"
+          sx={{ ml: { sm: "auto" } }}
+        >
+          {rowsFiltradas.length} de {rowsVisibles.length} estudiantes
+        </Typography>
+      </Stack>
+
+      {/* Cambio: una tarjeta por estudiante, con materias en grilla uniforme */}
+      <Stack spacing={2}>
+        {rowsFiltradas.map((estudiante) => {
+          const estado = estadoEstudiante(estudiante);
+          return (
+            <Box
+              key={estudiante.id_estudiante}
+              sx={{
+                border: "1px solid",
+                borderColor: "divider",
+                borderRadius: 2,
+                p: 2,
+                bgcolor: "background.paper",
+              }}
+            >
+              <Stack
+                direction="row"
+                justifyContent="space-between"
+                alignItems="center"
+                flexWrap="wrap"
+                gap={1}
+                sx={{ mb: "materias" in estudiante ? 2 : 0 }}
+              >
+                <Stack direction="row" spacing={1.5} alignItems="center">
+                  <Avatar
+                    sx={{
+                      width: 38,
+                      height: 38,
+                      fontSize: 14,
+                      fontWeight: 700,
+                      bgcolor: "primary.main",
+                      color: "primary.contrastText",
+                    }}
+                  >
+                    {`${estudiante.apellido?.[0] ?? ""}${estudiante.nombre?.[0] ?? ""}`.toUpperCase()}
+                  </Avatar>
+                  <Box>
+                    <Typography fontWeight={700}>
+                      {estudiante.apellido} {estudiante.nombre}
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      C.I. {estudiante.cedula}
+                    </Typography>
+                  </Box>
                 </Stack>
-              </TableCell>
-            </TableRow>
-          ))}
-          {rowsVisibles.length === 0 ? (
-            <TableRow>
-              <TableCell colSpan={3}>
-                <Typography color="text.secondary" textAlign="center">
-                  {loading ? "Cargando..." : "Sin registros"}
-                </Typography>
-              </TableCell>
-            </TableRow>
-          ) : null}
-        </TableBody>
-      </Table>
+
+                <Stack direction="row" spacing={1} alignItems="center">
+                  {renderProgreso(estudiante)}
+                  <Chip
+                    size="small"
+                    variant="outlined"
+                    label={estado}
+                    color={colorEstado(estado)}
+                  />
+                </Stack>
+              </Stack>
+
+              {renderMaterias(estudiante)}
+            </Box>
+          );
+        })}
+
+        {rowsFiltradas.length === 0 ? (
+          <Box
+            sx={{
+              textAlign: "center",
+              py: 6,
+              border: "1px dashed",
+              borderColor: "divider",
+              borderRadius: 2,
+            }}
+          >
+            <Typography color="text.secondary">
+              {loading
+                ? "Cargando..."
+                : busqueda || soloSinNota
+                  ? "Ningún estudiante coincide con el filtro"
+                  : "Sin registros"}
+            </Typography>
+          </Box>
+        ) : null}
+      </Stack>
       <Snackbar
         open={Boolean(errorNota)}
         autoHideDuration={3000}
@@ -822,58 +974,160 @@ useEffect(() => {
     return mode === "revision" ? "En revision" : "Con materias pendientes";
   }
 
+   // Cambio: color del chip de estado.
+  function colorEstado(estado: string) {
+    if (estado === "Reprobado") return "error";
+    if (estado === "Aprobado con materias pendientes") return "warning";
+    if (estado.startsWith("Aprobado")) return "success";
+    return "default";
+  }
+
+  // Cambio: contador de materias con nota por estudiante.
+  function renderProgreso(estudiante: EstudianteAcademico) {
+    if (!("materias" in estudiante) || estudiante.materias.length === 0) {
+      return null;
+    }
+    const total = estudiante.materias.length;
+    const conNota = estudiante.materias.filter(
+      (materia) => !materiaSinNota(materia),
+    ).length;
+
+    return (
+      <Chip
+        size="small"
+        variant="outlined"
+        color={conNota === total ? "success" : "default"}
+        label={`${conNota}/${total} con nota`}
+      />
+    );
+  }
+
   function renderMaterias(estudiante: EstudianteAcademico) {
     if (!("materias" in estudiante)) return null;
     if (estudiante.materias.length === 0) return null;
 
+    // Cambio: grilla uniforme; el input siempre queda alineado a la derecha.
     return (
-      <Stack spacing={1}>
+      <Box
+        sx={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))",
+          gap: 1.5,
+        }}
+      >
         {estudiante.materias.map((materia) => {
-            const notaGuardada = materia.inasistente
+          const notaGuardada = materia.inasistente
             ? "IN"
             : String(materia.nota_obtenida ?? "");
+          const colorBorde = materia.aprobada
+            ? "success.main"
+            : materiaSinNota(materia)
+              ? "divider"
+              : "error.main";
+          const bloqueada =
+            !faseAbierta ||
+            (revisionEspecialAbierta && Boolean(materia.aprobada));
+
           return (
-            <Stack
+            <Box
               key={materia.id}
-              direction="row"
-              spacing={2}
-              alignItems="center"
+              sx={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 1.5,
+                px: 1.5,
+                py: 1,
+                minHeight: 56,
+                borderRadius: 1.5,
+                border: "1px solid",
+                borderColor: "divider",
+                borderLeft: "4px solid",
+                borderLeftColor: colorBorde,
+                opacity: bloqueada ? 0.6 : 1,
+              }}
             >
               <Typography
-                variant="subtitle1"
-                fontWeight={700}
-                sx={{ minWidth: 140 }}
+                variant="body2"
+                fontWeight={600}
+                sx={{ flex: 1, minWidth: 0, wordBreak: "break-word" }}
               >
                 {materia.asignatura}
               </Typography>
               <TextField
                 size="small"
-                placeholder="Nota o IN"
+                placeholder="Nota"
                 value={notas[materia.id] ?? notaGuardada}
-                disabled={
-                  !faseAbierta ||
-                  (revisionEspecialAbierta && Boolean(materia.aprobada))
-                }
+                disabled={bloqueada}
                 onChange={(event) =>
                   setNotas((current) => ({
                     ...current,
                     [materia.id]: event.target.value,
                   }))
                 }
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") {
-                    event.preventDefault();
-                    guardarNota(materia);
-                  }
+                onFocus={(event) => event.target.select()}
+              
+
+
+onKeyDown={async (event) => {
+  if (event.key !== "Enter" && event.key !== "Tab") {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      cancelarEdicion(materia.id);
+    }
+    return;
+  }
+
+  event.preventDefault();
+
+  // MUI puede tipar currentTarget como HTMLDivElement.
+  // El input real está en target.
+  const actual = event.target;
+
+  if (!(actual instanceof HTMLInputElement)) return;
+
+  const inputs = Array.from(
+    document.querySelectorAll<HTMLInputElement>(
+      "input[data-nota]:not(:disabled)",
+    ),
+  );
+
+  const indice = inputs.indexOf(actual);
+
+  if (indice === -1) return;
+
+  const direccion = event.key === "Tab" && event.shiftKey ? -1 : 1;
+
+  const siguienteIndice = indice + direccion;
+
+  const guardado = await guardarNota(materia, actual.value);
+
+  if (!guardado) return;
+
+  // Volvemos a consultar porque cargarTrabajo actualiza las filas.
+  const inputsActualizados = Array.from(
+    document.querySelectorAll<HTMLInputElement>(
+      "input[data-nota]:not(:disabled)",
+    ),
+  );
+
+  inputsActualizados[siguienteIndice]?.focus();
+}}
+
+
+
+               
+                inputProps={{
+                  maxLength: 5,
+                  "data-nota": "1",
+                  style: { textAlign: "center" },
                 }}
-                onBlur={() => cancelarEdicion(materia.id)}
-                inputProps={{ maxLength: 5, style: { textAlign: "center" } }}
-                sx={{ width: 100 }}
+                sx={{ width: 96, flexShrink: 0 }}
               />
-            </Stack>
+            </Box>
           );
         })}
-      </Stack>
+      </Box>
     );
   }
 }

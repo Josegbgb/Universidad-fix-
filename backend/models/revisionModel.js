@@ -359,6 +359,7 @@ export class RevisionModel {
          a.id AS id_asignatura,
          a.nombre AS asignatura,
          eap.nota_obtenida,
+         eap.inasistente,
          eap.aprobada,
          eap.aprobada_en_fase
        FROM estudiante_asignatura_pendiente eap
@@ -378,6 +379,7 @@ export class RevisionModel {
          a.id AS id_asignatura,
          a.nombre AS asignatura,
          eap.nota_obtenida,
+         eap.inasistente,
          eap.aprobada,
          eap.aprobada_en_fase
        FROM estudiante_asignatura_pendiente eap

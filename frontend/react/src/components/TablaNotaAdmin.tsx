@@ -46,19 +46,60 @@ export function TablaNotasAdmin({ data, onReload }: Props) {
 
   const asignaturas = data[0]?.asignaturas || [];
 
+  // Cambio: calcula la siguiente celda y la abre para editar.
+  const irASiguiente = (
+    estIndex: number,
+    asigIndex: number,
+    lapso: number,
+    direccion: "abajo" | "derecha",
+  ) => {
+    let sigEst = estIndex;
+    let sigAsig = asigIndex;
+    let sigLapso = lapso;
+
+    if (direccion === "abajo") {
+      sigEst += 1;
+    } else if (lapso < 3) {
+      sigLapso += 1;
+    } else {
+      sigAsig += 1;
+      sigLapso = 1;
+    }
+
+    const estSig = data[sigEst];
+    const asigSig = estSig?.asignaturas[sigAsig];
+    if (!estSig || !asigSig) {
+      setEditing(null);
+      return false;
+    }
+
+    setEditing(
+      `${estSig.id_estudiante}-${asigSig.id_rel_grado_asignatura}-${sigLapso}`,
+    );
+    setTempValue(String(asigSig.notas[sigLapso] ?? ""));
+    return true;
+  };
+
   const handleSave = async (
     est: NotaAdmin,
-    id_rel_grado_asignatura: number,
+    estIndex: number,
+    asigIndex: number,
     lapso: number,
+    direccion: "abajo" | "derecha" = "abajo",
   ) => {
+    const id_rel_grado_asignatura =
+      est.asignaturas[asigIndex].id_rel_grado_asignatura;
     let nota: number | "IN" | null = null;
 
     const value = tempValue.trim();
 
-    // ✅ vacío = null
+    // Cambio: celda vacía = no se guarda nada, solo pasa a la siguiente.
     if (value === "") {
-      nota = null;
-    } else if (value.toUpperCase() === "IN") {
+      irASiguiente(estIndex, asigIndex, lapso, direccion);
+      return;
+    }
+
+    if (value.toUpperCase() === "IN") {
       // Cambio: IN (inasistente)
       nota = "IN";
     } else {
@@ -91,8 +132,10 @@ export function TablaNotasAdmin({ data, onReload }: Props) {
         nota,
       });
 
-      setEditing(null);
-      setAlert({ type: "actualizar" });
+      // Cambio: pasa sola a la siguiente celda; solo avisa al terminar.
+      if (!irASiguiente(estIndex, asigIndex, lapso, direccion)) {
+        setAlert({ type: "actualizar" });
+      }
       onReload();
     } catch {
       setAlert({ type: "error" });
@@ -365,7 +408,7 @@ export function TablaNotasAdmin({ data, onReload }: Props) {
           </TableHead>
 
           <TableBody>
-            {data.map((est) => (
+            {data.map((est, estIndex) => (
               <TableRow key={est.id_estudiante}>
                 <TableCell
                   sx={{
@@ -384,7 +427,7 @@ export function TablaNotasAdmin({ data, onReload }: Props) {
                   {est.apellido}
                 </TableCell>
 
-                {est.asignaturas.map((asig) => {
+                {est.asignaturas.map((asig, asigIndex) => {
                   const n1 = asig.notas[1];
                   const n2 = asig.notas[2];
                   const n3 = asig.notas[3];
@@ -417,13 +460,30 @@ export function TablaNotasAdmin({ data, onReload }: Props) {
                                 value={tempValue}
                                 autoFocus
                                 onChange={(e) => setTempValue(e.target.value)}
-                                onBlur={() => setEditing(null)}
+                                onFocus={(e) => e.target.select()}
+                                onBlur={() =>
+                                  setEditing((actual) =>
+                                    actual === key ? null : actual,
+                                  )
+                                }
                                 onKeyDown={(e) => {
-                                  if (e.key === "Enter") {
+                                  if (e.key === "Escape") {
+                                    // Cambio: Esc cancela la celda sin cerrar la sabana.
+                                    e.stopPropagation();
+                                    setEditing(null);
+                                    return;
+                                  }
+                                  if (
+                                    e.key === "Enter" ||
+                                    (e.key === "Tab" && !e.shiftKey)
+                                  ) {
+                                    e.preventDefault();
                                     handleSave(
                                       est,
-                                      asig.id_rel_grado_asignatura,
+                                      estIndex,
+                                      asigIndex,
                                       lapso,
+                                      e.key === "Tab" ? "derecha" : "abajo",
                                     );
                                   }
                                 }}

@@ -278,11 +278,12 @@ export class PlanillaModel {
         asignatura.id_rel_grado_asignatura,
         id_periodo,
       );
+      marcas[area.codigo] = this._marcaDesdeDefinitiva(definitiva);
       // Cambio: la planilla muestra la definitiva en vez de la marca.
       notas[area.codigo] =
         definitiva && definitiva.lapsos_con_nota > 0
           ? String(Number(Number(definitiva.definitiva).toFixed(2)))
-          : "";
+          : marcas[area.codigo];
     }
 
     return marcas;
@@ -309,9 +310,10 @@ export class PlanillaModel {
       }
 
       const pendiente = pendientes[asignatura.id_asignatura];
+      // Cambio: la materia que no fue a revision no se cursa en este proceso (NC).
       marcas[area.codigo] = pendiente
         ? this._marcaDesdePendiente(pendiente)
-        : MARCA_APROBADA;
+        : "NC";
       if (pendiente) notas[area.codigo] = this._notaDesdePendiente(pendiente);
     }
 
@@ -339,9 +341,10 @@ export class PlanillaModel {
       const pendiente = asignatura
         ? pendientes[asignatura.id_asignatura]
         : null;
+      // Cambio: la materia que no esta en esta fase es NC, no una celda vacia.
       marcas[area.codigo] = pendiente
         ? this._marcaDesdePendiente(pendiente)
-        : "";
+        : "NC";
       if (pendiente) notas[area.codigo] = this._notaDesdePendiente(pendiente);
     }
 
@@ -356,7 +359,8 @@ export class PlanillaModel {
     return get(
       `SELECT
          AVG(COALESCE(n.nota, 0)) AS definitiva,
-         SUM(CASE WHEN n.nota IS NOT NULL THEN 1 ELSE 0 END) AS lapsos_con_nota
+         SUM(CASE WHEN n.nota IS NOT NULL THEN 1 ELSE 0 END) AS lapsos_con_nota,
+         SUM(CASE WHEN n.inasistente = 1 THEN 1 ELSE 0 END) AS lapsos_in
        FROM lapsos l
        LEFT JOIN notas n ON n.id_lapso = l.id
          AND n.id_rel_estudiante_grado = ?
@@ -518,6 +522,10 @@ export class PlanillaModel {
   }
 
   static _marcaDesdeDefinitiva(definitiva) {
+    // Cambio: IN marcado por el profesor se distingue de la ausencia de nota.
+    if (definitiva?.lapsos_con_nota === 0 && definitiva.lapsos_in > 0) {
+      return "IN";
+    }
     if (!definitiva || definitiva.lapsos_con_nota === 0) return "I";
     return definitiva.definitiva >= NOTA_MINIMA ? MARCA_APROBADA : "X";
   }
@@ -565,7 +573,7 @@ export class PlanillaModel {
       }
 
       totales[area.codigo].inscritos += 1;
-      if (marca === "I") totales[area.codigo].inasistentes += 1;
+      if (marca === "I" || marca === "IN") totales[area.codigo].inasistentes += 1;
       if (marca === MARCA_APROBADA) totales[area.codigo].aprobados += 1;
       if (marca === "X") totales[area.codigo].noAprobados += 1;
     }

@@ -3,7 +3,11 @@ import { Button } from "react-bootstrap";
 import { FormularioModal } from "./FormularioModal";
 import ModalContainer from "./ModalContainer";
 import { AlertDemo } from "./Alert";
-import { useState, useEffect } from "react";
+import { forwardRef, useState, useEffect, type ReactElement, type Ref } from "react";
+import Dialog from "@mui/material/Dialog";
+import Zoom from "@mui/material/Zoom";
+import type { TransitionProps } from "@mui/material/transitions";
+import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import Snackbar from "@mui/material/Snackbar";
 import Alert from "@mui/material/Alert";
 import SearchIcon from "@mui/icons-material/Search";
@@ -34,6 +38,14 @@ import { TablaNotasAdmin } from "./TablaNotaAdmin";
 
 //
 //
+
+// Cambio: la sabana se expande como pantalla completa.
+const TransicionSabana = forwardRef(function TransicionSabana(
+  props: TransitionProps & { children: ReactElement<any> },
+  ref: Ref<unknown>,
+) {
+  return <Zoom ref={ref} {...props} timeout={{ enter: 350, exit: 250 }} />;
+});
 //
 const MSG_SIN_PERIODO =
   "Debe existir un periodo escolar activo para agregar estudiantes.";
@@ -138,9 +150,10 @@ export default function Grado() {
       cargarNotas();
     }
   }, [view]);
-  const cargarNotas = async () => {
+  const cargarNotas = async (silencioso = false) => {
     try {
-      setLoadingNotas(true);
+      // Cambio: en recargas silenciosas no se desmonta la sábana (conserva el scroll).
+      if (!silencioso) setLoadingNotas(true);
       const periodo = await obtenerPeriodoActivo();
       // Cambio: la sabana administrativa lee notas dentro del periodo activo.
       const res = await fetch(
@@ -578,7 +591,7 @@ export default function Grado() {
             estudiantes.
           </Typography>
         </Box>
-      ) : view === "estudiantes" ? (
+       ) : (
         <Box sx={{ display: "flex", justifyContent: "center", width: "100%" }}>
           <SortableTable<FilaEstudiante>
             columns={columnas}
@@ -586,13 +599,52 @@ export default function Grado() {
             maxWidth={1200}
           />
         </Box>
-      ) : loadingNotas ? (
-        <Typography color="text.secondary" textAlign="center">
-          Cargando notas...
-        </Typography>
-      ) : (
-        <TablaNotasAdmin data={notasData} onReload={cargarNotas} />
       )}
+
+      {/* Cambio: sabana a pantalla completa por encima de todo el sistema */}
+      <Dialog
+        fullScreen
+        open={view === "notas"}
+        onClose={() => setView("estudiantes")}
+        slots={{ transition: TransicionSabana }}
+      >
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            gap: 2,
+            px: 3,
+            py: 2,
+            borderBottom: "2px solid",
+            borderColor: "divider",
+          }}
+        >
+          <ButtonMUI
+            variant="outlined"
+            startIcon={<ArrowBackIcon />}
+            onClick={() => setView("estudiantes")}
+            sx={{ textTransform: "none", borderRadius: 2 }}
+          >
+            Estudiantes
+          </ButtonMUI>
+          <Typography variant="h5" fontWeight="bold">
+            {`Año ${anio} - Sección ${seccion}`}
+          </Typography>
+        </Box>
+
+        <Box sx={{ flex: 1, overflow: "auto", p: 2 }}>
+          {loadingNotas ? (
+            <Typography color="text.secondary" textAlign="center">
+              Cargando notas...
+            </Typography>
+          ) : (
+            <TablaNotasAdmin
+              data={notasData}
+              onReload={() => cargarNotas(true)}
+            />
+          )}
+        </Box>
+      </Dialog>
 
       <ModalContainer
         show={showEdit}
