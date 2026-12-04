@@ -1,360 +1,326 @@
 import TelegramBot from "node-telegram-bot-api";
+import { setTimeout as esperar } from "node:timers/promises";
 import { TelegramModel } from "../models/telegramModel.js";
+import { ComunicacionModel, ROLES_USUARIO } from "../models/comunicacionModel.js";
+import { PeriodoModel } from "../models/periodoModel.js";
+import { esOrientacion, literalDeNota } from "../../shared/calificaciones.mjs";
 
+const FASES = {
+  finalizacion: "Finalización", revision: "Revisión", revision_especial: "Revisión especial",
+  pendiente_oct: "Materias Pendientes de octubre", pendiente_dic: "Materias Pendientes de diciembre",
+  pendiente_ene: "Materias Pendientes de enero", pendiente_jun: "Materias Pendientes de junio",
+};
 let bot = null;
-let botUsername = process.env.TELEGRAM_BOT_USERNAME || null;
-let started = false;
+let username = null;
+let estado = "no_configurado";
+let iniciado = false;
+let procesando = false;
+let siguienteEnvio = 0;
+const siguientePorChat = new Map();
 
 export class TelegramService {
   static iniciarBot() {
+    if (iniciado) return;
     TelegramModel.ensureSchema();
+    ComunicacionModel.iniciar();
+    iniciado = true;
+    const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
+    if (!token) return;
 
-    if (started) return;
-    started = true;
-
-    const token = process.env.TELEGRAM_BOT_TOKEN;
-    if (!token) {
-      console.warn(
-        "[Telegram] TELEGRAM_BOT_TOKEN no configurado; notificaciones desactivadas.",
-      );
-      return;
-    }
-
-    // Cambio: el bot funciona solo por polling local, sin webhook ni URL publica.
-    bot = new TelegramBot(token, { polling: true });
-
-    bot
-      .getMe()
-      .then((me) => {
-        botUsername = me?.username ? `@${me.username}` : botUsername;
-        console.log(`[Telegram] Bot activo en polling ${botUsername ?? ""}`);
-      })
-      .catch((error) => {
-        console.warn("[Telegram] No se pudo obtener info del bot:", error.message);
-      });
-
-    bot.on("message", (message) => {
-      void this._manejarMensaje(message);
+    estado = "verificando";
+    bot = new TelegramBot(token, {
+      polling: { params: { timeout: 20 } },
+      request: { timeoutMs: 35_000, maxRetriesOn429: 0 },
     });
-
+    bot.on("message", (mensaje) => void this._manejarMensaje(mensaje));
     bot.on("polling_error", (error) => {
-      console.warn("[Telegram] Error de polling:", error.message);
+      if (error.response?.status === 409) estado = "conflicto";
     });
+    void this._comprobarBot();
+    setInterval(() => void this._comprobarBot(), 60_000).unref();
+    setInterval(() => void this._procesar(), 1_000).unref();
   }
 
-  static getBotUsername() {
-    return botUsername;
+  static async _comprobarBot() {
+    try {
+      const perfil = await bot.getMe();
+      username = perfil.username;
+      if (estado !== "conflicto") estado = "disponible";
+    } catch {
+      estado = "sin_conexion";
+    }
+    return this.disponibilidad();
+  }
+
+  static disponibilidad() {
+    return { estado, disponible: estado === "disponible", bot_username: username };
+  }
+
+  static comprobarDisponibilidad() {
+    if (!bot) return this.disponibilidad();
+    if (estado === "conflicto") estado = "verificando";
+    return this._comprobarBot();
   }
 
   static getEstadoVinculacionUsuario(id_usuario) {
-    return TelegramModel.getEstadoVinculacion({
-      tipo_entidad: "usuario",
-      id_entidad: Number(id_usuario),
-    });
-  }
-
-  static generarCodigoUsuario(id_usuario) {
-    const codigo = TelegramModel.generarCodigo({
-      tipo_entidad: "usuario",
-      id_entidad: Number(id_usuario),
-    });
-
+    const datos = TelegramModel.getEstadoVinculacion({ tipo_entidad: "usuario", id_entidad: Number(id_usuario) });
     return {
-      ...codigo,
-      bot_username: this.getBotUsername(),
-      instrucciones:
-        "Abre tu bot de Telegram y envia /vincular CODIGO antes de que expire.",
+      vinculacion: datos?.bloqueado_at ? "bloqueado" : datos ? "vinculado" : "sin_vincular",
+      vinculado: Boolean(datos),
+      data: datos ? { username: datos.username, updated_at: datos.updated_at } : null,
+      bot: this.disponibilidad(),
     };
   }
 
-  static generarCodigoRepresentante(id_representante) {
-    // Cambio: representantes no tienen usuario JWT, por eso Control de Estudio genera su codigo.
-    const representante = TelegramModel.getRepresentanteBasico(
-      Number(id_representante),
-    );
-    if (!representante) throw new Error("REPRESENTANTE_NO_ENCONTRADO");
+  static _exigirBot() {
+    if (estado !== "disponible") throw new Error("TELEGRAM_NO_DISPONIBLE");
+  }
 
-    const codigo = TelegramModel.generarCodigo({
-      tipo_entidad: "representante",
-      id_entidad: Number(id_representante),
-    });
-
+  static _codigo(tipo, id) {
+    this._exigirBot();
+    const codigo = TelegramModel.generarCodigo({ tipo_entidad: tipo, id_entidad: id });
     return {
-      ...codigo,
-      bot_username: this.getBotUsername(),
-      instrucciones:
-        "El representante debe abrir el bot de Telegram y enviar /vincular CODIGO.",
+      ...codigo, bot_username: username,
+      enlace: username ? `https://t.me/${username}?start=${codigo.codigo}` : null,
+      instrucciones: "Abre el bot en tu chat privado. Pulsa Iniciar o envíale /vincular seguido del código.",
     };
   }
 
-  static async notificarCargaNota({
-    id_rel_estudiante_grado,
-    id_rel_grado_asignatura,
-    id_lapso,
-    nota,
-  }) {
+  static generarCodigoUsuario(id) {
+    if (!TelegramModel.getPerfilUsuario(id)) throw new Error("USUARIO_NO_ENCONTRADO");
+    return this._codigo("usuario", id);
+  }
+
+  static generarCodigoRepresentante(id) {
+    if (!TelegramModel.getRepresentanteBasico(id)) throw new Error("REPRESENTANTE_NO_ENCONTRADO");
+    return this._codigo("representante", id);
+  }
+
+  static desvincularUsuario(id) {
+    if (!TelegramModel.getPerfilUsuario(id)) throw new Error("USUARIO_NO_ENCONTRADO");
+    TelegramModel.desvincularUsuario(id);
+  }
+
+  static _audiencia(roles) {
+    return ComunicacionModel.directorio().filter((u) => roles.includes(u.rol)).map((u) => u.id);
+  }
+
+  static _destinosUsuarios(ids, mensaje) {
+    return [...new Set(ids)].map((id) => ({ vinculo: TelegramModel.getChatUsuario(id), mensaje }));
+  }
+
+  static _despachar(evento, destinos) {
+    const resultado = ComunicacionModel.crearDespacho(evento, destinos);
+    void this._procesar();
+    return resultado;
+  }
+
+  static _render(texto, datos) {
+    return texto.replace(/\{\{\s*([a-z_]+)\s*\}\}/g, (_, clave) => String(datos[clave] ?? "")).trim().slice(0, 4000);
+  }
+
+  static _aviso(evento, datos, estudiante) {
+    if (!bot) return;
     try {
-      const detalle = TelegramModel.getDetalleNota({
-        id_rel_estudiante_grado,
-        id_rel_grado_asignatura,
-        id_lapso,
-      });
-      if (!detalle) return;
-
-      const estudiante = `${detalle.nombre} ${detalle.apellido}`.trim();
-      const base = [
-        "Calificacion registrada o actualizada.",
-        `Estudiante: ${estudiante}`,
-        `Periodo: ${detalle.periodo}`,
-        `Curso: ${detalle.anio}${detalle.seccion}`,
-        `Asignatura: ${detalle.asignatura}`,
-        `Lapso: ${detalle.lapso}`,
-        `Nota: ${nota}`,
-      ].join("\n");
-
-      await this._sendToUsuario(detalle.id_usuario_estudiante, base);
-
-      const representantes = TelegramModel.getRepresentantesPorEstudiante(
-        detalle.id_estudiante,
-      );
-      for (const representante of representantes) {
-        await this._sendToRepresentante(representante.id, base);
+      const plantilla = ComunicacionModel.plantilla(evento);
+      if (!plantilla.activa) return;
+      const mensaje = this._render(plantilla.texto, datos);
+      if (!mensaje) return;
+      const ids = estudiante
+        ? this._audiencia(plantilla.roles.filter((rol) => rol === "admin"))
+        : this._audiencia(plantilla.roles);
+      if (estudiante && plantilla.roles.includes("estudiante")) ids.push(estudiante.id_usuario);
+      const destinos = this._destinosUsuarios(ids.filter(Boolean), mensaje);
+      if (estudiante && plantilla.roles.includes("representante")) {
+        for (const representante of TelegramModel.getRepresentantesPorEstudiante(estudiante.id)) {
+          destinos.push({ vinculo: TelegramModel.getChatRepresentante(representante.id), mensaje });
+        }
       }
-
-      const admins = TelegramModel.getAdminsActivos();
-      for (const admin of admins) {
-        await this._sendToUsuario(
-          admin.id_usuario,
-          `Control de Estudio:\n${base}`,
-        );
-      }
-
-      // TODO: enganchar notificarBajoRendimiento(...) cuando exista el calculo de riesgo academico.
-    } catch (error) {
-      console.warn("[Telegram] No se pudo notificar carga de nota:", error.message);
+      if (destinos.some(({ vinculo }) => vinculo && !vinculo.bloqueado_at)) this._despachar(evento, destinos);
+    } catch {
+      console.warn("[Telegram] No se pudo registrar un aviso académico.", evento);
     }
   }
 
-  static async notificarBajoRendimiento(representanteId, datos) {
-    // Cambio: funcion lista para el futuro trigger real de riesgo academico.
-    const mensaje = [
-      "Alerta de bajo rendimiento academico.",
-      datos?.estudiante ? `Estudiante: ${datos.estudiante}` : null,
-      datos?.periodo ? `Periodo: ${datos.periodo}` : null,
-      datos?.detalle ?? null,
-    ]
-      .filter(Boolean)
-      .join("\n");
-
-    return this._sendToRepresentante(representanteId, mensaje);
+  static notificarCargaNota(ids) {
+    if (!bot) return;
+    try {
+      const nota = TelegramModel.getDetalleNota(ids);
+      if (!nota) return;
+      this._aviso("carga_nota", {
+        estudiante: `${nota.nombre} ${nota.apellido}`, periodo: nota.periodo,
+        curso: `${nota.anio}.º ${nota.seccion.toUpperCase()}`, asignatura: nota.asignatura,
+        lapso: nota.lapso, evaluacion: `Lapso ${nota.lapso}`, nota: esOrientacion(nota.asignatura) ? literalDeNota(nota.nota) : nota.nota,
+      }, { id: nota.id_estudiante, id_usuario: nota.id_usuario_estudiante });
+    } catch {
+      console.warn("[Telegram] No se pudo consultar la calificación guardada.");
+    }
   }
 
-  static async notificarResultadoFinal(id_estudiante, datos) {
+  static notificarNotaDeFase(idPendiente) {
+    if (!bot) return;
+    try {
+      const nota = TelegramModel.getDetalleNotaDeFase(idPendiente);
+      if (!nota) return;
+      this._aviso("carga_nota", {
+        estudiante: `${nota.nombre} ${nota.apellido}`, periodo: nota.periodo,
+        curso: `${nota.anio}.º ${nota.seccion.toUpperCase()}`, asignatura: nota.asignatura,
+        lapso: FASES[nota.fase], evaluacion: FASES[nota.fase],
+        nota: esOrientacion(nota.asignatura) ? literalDeNota(nota.nota) : nota.nota,
+      }, { id: nota.id_estudiante, id_usuario: nota.id_usuario_estudiante });
+    } catch {
+      console.warn("[Telegram] No se pudo consultar la nota de la fase.");
+    }
+  }
+
+  static notificarResultadoFinal(id_estudiante, datos) {
+    if (!bot) return;
     try {
       const estudiante = TelegramModel.getEstudianteBasico(id_estudiante);
-      if (!estudiante) return;
-
-      const nombre = `${estudiante.nombre} ${estudiante.apellido}`.trim();
-      const mensaje = [
-        "Resultado final del anio escolar.",
-        `Estudiante: ${nombre}`,
-        datos?.periodo ? `Periodo: ${datos.periodo}` : null,
-        datos?.resultado ? `Resultado: ${datos.resultado}` : null,
-        datos?.detalle ?? null,
-      ]
-        .filter(Boolean)
-        .join("\n");
-
-      await this._sendToUsuario(estudiante.id_usuario, mensaje);
-
-      const representantes = TelegramModel.getRepresentantesPorEstudiante(
-        estudiante.id,
-      );
-      for (const representante of representantes) {
-        await this._sendToRepresentante(representante.id, mensaje);
-      }
-    } catch (error) {
-      console.warn(
-        "[Telegram] No se pudo notificar resultado final:",
-        error.message,
-      );
+      if (estudiante) this._aviso("resultado_final", { ...datos, estudiante: `${estudiante.nombre} ${estudiante.apellido}` }, estudiante);
+    } catch {
+      console.warn("[Telegram] No se pudo consultar el resultado final.");
     }
   }
 
-  static async enviarRecordatoriosNotasPendientes({ id_periodo, id_lapso }) {
-    const periodo =
-      id_periodo && Number.isInteger(Number(id_periodo))
-        ? { id: Number(id_periodo) }
-        : TelegramModel.getPeriodoActivo();
+  static conAvisosDeFase(idPeriodo, cambiar) {
+    if (!bot) return cambiar();
+    const activo = PeriodoModel.getActivo()?.id;
+    const anterior = idPeriodo ? PeriodoModel.getFasesByPeriodo(idPeriodo) : [];
+    const resultado = cambiar();
+    try {
+      const periodo = idPeriodo ? PeriodoModel.getById(idPeriodo) : null;
+      if (periodo) {
+        for (const fase of PeriodoModel.getFasesByPeriodo(idPeriodo)) {
+          const antes = anterior.find((item) => item.fase === fase.fase);
+          if (fase.abierta && !antes?.abierta) this._aviso("fase_abierta", { fase: FASES[fase.fase], periodo: periodo.nombre });
+          if (!fase.abierta && antes?.abierta && fase.cerrada_at) this._aviso("fase_cerrada", { fase: FASES[fase.fase], periodo: periodo.nombre });
+        }
+      }
+      const nuevo = PeriodoModel.getActivo();
+      if (nuevo && nuevo.id !== activo) {
+        this._aviso("nuevo_periodo", { periodo: nuevo.nombre });
+        if (nuevo.id !== idPeriodo) {
+          for (const fase of PeriodoModel.getFasesByPeriodo(nuevo.id).filter((item) => item.abierta)) {
+            this._aviso("fase_abierta", { fase: FASES[fase.fase], periodo: nuevo.nombre });
+          }
+        }
+      }
+    } catch {
+      console.warn("[Telegram] No se pudieron consultar los cambios de fase.");
+    }
+    return resultado;
+  }
 
-    if (!periodo?.id) throw new Error("NO_PERIODO_ACTIVO");
-
-    const pendientes = TelegramModel.getProfesoresConNotasPendientes({
-      id_periodo: Number(periodo.id),
-      id_lapso: id_lapso ? Number(id_lapso) : null,
+  static prepararRecordatorio(id_lapso, id_periodo) {
+    if (id_lapso != null && ![1, 2, 3].includes(Number(id_lapso))) throw new Error("LAPSO_INVALIDO");
+    const periodo = TelegramModel.getPeriodoActivo();
+    if (!periodo || (id_periodo != null && Number(id_periodo) !== periodo.id)) throw new Error("NO_PERIODO_ACTIVO");
+    const lapso = id_lapso ? Number(id_lapso) : null;
+    const grupos = new Map();
+    for (const item of TelegramModel.getProfesoresConNotasPendientes({ id_periodo: periodo.id, id_lapso: lapso })) {
+      if (!grupos.has(item.id_profesor)) grupos.set(item.id_profesor, { ...item, grupos: [], cantidad: 0 });
+      const grupo = grupos.get(item.id_profesor);
+      grupo.grupos.push(item);
+      grupo.cantidad += item.pendientes;
+    }
+    const plantilla = ComunicacionModel.plantilla("recordatorio_notas");
+    const destinos = [...grupos.values()].map((grupo) => {
+      const detalle = grupo.grupos.slice(0, 8)
+        .map((item) => `• ${item.anio}.º ${item.seccion.toUpperCase()}, ${item.asignatura} · Lapso ${item.lapso}: ${item.pendientes}`);
+      if (grupo.grupos.length > 8) detalle.push(`Y ${grupo.grupos.length - 8} asignaciones más.`);
+      return {
+        vinculo: grupo.id_usuario ? TelegramModel.getChatUsuario(grupo.id_usuario) : null,
+        mensaje: this._render(plantilla.texto, {
+          profesor: `${grupo.nombre} ${grupo.apellido}`, periodo: periodo.nombre,
+          lapso: lapso ? `lapso ${lapso}` : "todos los lapsos", cantidad: grupo.cantidad, detalle: detalle.join("\n"),
+        }),
+      };
     });
-
-    const agrupados = new Map();
-    for (const item of pendientes) {
-      if (!agrupados.has(item.id_profesor)) {
-        agrupados.set(item.id_profesor, {
-          id_profesor: item.id_profesor,
-          id_usuario: item.id_usuario,
-          nombre: `${item.nombre} ${item.apellido}`.trim(),
-          pendientes: [],
-        });
-      }
-      agrupados.get(item.id_profesor).pendientes.push(item);
-    }
-
-    const resumen = {
-      periodo: periodo.id,
-      lapso: id_lapso ? Number(id_lapso) : null,
-      profesoresDetectados: agrupados.size,
-      notificados: 0,
-      sinTelegram: 0,
-      profesores: [],
-    };
-
-    for (const profesor of agrupados.values()) {
-      const enviado = await this.notificarRecordatorioProfesor(
-        profesor.id_profesor,
-        profesor,
-      );
-
-      if (enviado) resumen.notificados += 1;
-      else resumen.sinTelegram += 1;
-
-      resumen.profesores.push({
-        id_profesor: profesor.id_profesor,
-        nombre: profesor.nombre,
-        pendientes: profesor.pendientes.length,
-        notificado: enviado,
-      });
-    }
-
-    return resumen;
+    return { plantilla, destinos, periodo, cantidad: [...grupos.values()].reduce((total, grupo) => total + grupo.cantidad, 0) };
   }
 
-  static async notificarRecordatorioProfesor(_profesorId, datos) {
-    const detalle = datos.pendientes
-      .slice(0, 8)
-      .map(
-        (item) =>
-          `- ${item.anio}${item.seccion} ${item.asignatura}, lapso ${item.lapso}: ${item.pendientes} notas`,
-      )
-      .join("\n");
+  static previsualizarRecordatorio(id_lapso) {
+    const { plantilla, destinos, periodo, cantidad } = this.prepararRecordatorio(id_lapso);
+    return { activa: plantilla.activa, periodo: periodo.nombre, cantidad,
+      destinatarios: destinos.length, vinculados: destinos.filter(({ vinculo }) => vinculo && !vinculo.bloqueado_at).length };
+  }
 
-    const extra =
-      datos.pendientes.length > 8
-        ? `\nY ${datos.pendientes.length - 8} grupos mas.`
-        : "";
+  static enviarRecordatoriosNotasPendientes({ id_periodo, id_lapso }) {
+    this._exigirBot();
+    const { plantilla, destinos } = this.prepararRecordatorio(id_lapso, id_periodo);
+    if (!plantilla.activa) throw new Error("PLANTILLA_DESACTIVADA");
+    return this._despachar("recordatorio_notas", destinos);
+  }
 
-    return this._sendToUsuario(
-      datos.id_usuario,
-      [
-        "Recordatorio de carga de notas.",
-        "Tienes calificaciones pendientes por registrar:",
-        detalle,
-        extra,
-      ]
-        .filter(Boolean)
-        .join("\n"),
-    );
+  static enviarAvisoLibre({ roles, texto }) {
+    this._exigirBot();
+    if (!Array.isArray(roles) || !roles.length || roles.some((rol) => !ROLES_USUARIO.includes(rol)) ||
+        typeof texto !== "string" || !texto.trim() || texto.length > 4000) throw new Error("AVISO_INVALIDO");
+    return this._despachar("aviso_libre", this._destinosUsuarios(this._audiencia(roles), texto.trim()));
   }
 
   static async _manejarMensaje(message) {
-    const chatId = message.chat?.id;
-    const texto = String(message.text ?? "").trim();
-    if (!chatId || !texto) return;
-
-    if (texto === "/start") {
-      await this._sendRaw(
-        chatId,
-        "Hola. Para vincular tu cuenta, genera un codigo en la plataforma y enviame /vincular CODIGO.",
-      );
-      return;
+    if (message.chat?.type !== "private" || !message.text) return;
+    const chat = String(message.chat.id);
+    const texto = message.text.trim();
+    if (estado === "conflicto") estado = "disponible";
+    const codigo = /^(?:\/(?:vincular|start)\s+)?([a-z0-9]{6,10})$/i.exec(texto)?.[1];
+    let respuesta = "Para vincular tu cuenta, abre Mi Perfil en el sistema, genera un código y envíalo con /vincular.";
+    if (codigo) {
+      try {
+        TelegramModel.vincularChatConCodigo({ codigo, chat_id: chat, username: message.from?.username,
+          first_name: message.from?.first_name, last_name: message.from?.last_name });
+        respuesta = "La cuenta de Telegram quedó vinculada. Ya puedes recibir avisos del liceo.";
+      } catch (error) {
+        respuesta = error.message === "CHAT_YA_VINCULADO" ? "Este chat ya está vinculado a otra cuenta del sistema."
+          : "Código inválido o vencido. Genera uno nuevo desde el sistema.";
+      }
     }
+    try { await this._enviar(chat, respuesta); } catch { /* El próximo intento puede iniciarse desde el perfil. */ }
+  }
 
-    const codigo = this._extraerCodigo(texto);
-    if (!codigo) {
-      await this._sendRaw(
-        chatId,
-        "Codigo no reconocido. Genera uno nuevo desde la plataforma y envia /vincular CODIGO.",
-      );
-      return;
+  static async _enviar(chat, texto, sigueVinculado = () => true) {
+    // Se espacian los envíos globales y los de cada chat. Los 429 respetan el tiempo de Telegram.
+    for (let intento = 0; intento < 3; intento++) {
+      const ahora = Date.now();
+      const turno = Math.max(ahora, siguienteEnvio, siguientePorChat.get(chat) ?? 0);
+      siguienteEnvio = turno + 50;
+      siguientePorChat.set(chat, turno + 1100);
+      if (turno > ahora) await esperar(turno - ahora);
+      if (!sigueVinculado()) return false;
+      try {
+        await bot.sendMessage(chat, texto, { link_preview_options: { is_disabled: true } });
+        return true;
+      } catch (error) {
+        if (error.response?.status !== 429) throw error;
+        const pausa = Math.max(1, Number(error.response.body?.parameters?.retry_after) || 1) * 1000;
+        siguienteEnvio = Math.max(siguienteEnvio, Date.now() + pausa);
+        if (intento === 2) throw error;
+      }
     }
+  }
 
+  static async _procesar() {
+    if (procesando || estado !== "disponible") return;
+    procesando = true;
     try {
-      const vinculado = TelegramModel.vincularChatConCodigo({
-        codigo,
-        chat_id: chatId,
-        username: message.from?.username,
-        first_name: message.from?.first_name,
-        last_name: message.from?.last_name,
-      });
-
-      const perfil =
-        vinculado.tipo_entidad === "usuario"
-          ? TelegramModel.getPerfilUsuario(vinculado.id_entidad)
-          : TelegramModel.getRepresentanteBasico(vinculado.id_entidad);
-      const nombre = perfil?.nombre
-        ? `${perfil.nombre} ${perfil.apellido ?? ""}`.trim()
-        : "tu cuenta";
-
-      await this._sendRaw(
-        chatId,
-        `Cuenta de Telegram vinculada correctamente con ${nombre}.`,
-      );
-    } catch (error) {
-      const mensaje =
-        error.message === "CHAT_YA_VINCULADO"
-          ? "Este chat ya esta vinculado a otra cuenta."
-          : "Codigo invalido o expirado. Genera uno nuevo desde la plataforma.";
-      await this._sendRaw(chatId, mensaje);
-    }
-  }
-
-  static _extraerCodigo(texto) {
-    const partes = texto.split(/\s+/);
-    if (partes[0]?.toLowerCase() === "/vincular") return partes[1] ?? "";
-    if (/^[a-z0-9-]{6,12}$/i.test(texto)) return texto;
-    return "";
-  }
-
-  static async _sendToUsuario(id_usuario, mensaje) {
-    if (!id_usuario) return false;
-    const link = TelegramModel.getChatUsuario(id_usuario);
-    if (!link?.chat_id) {
-      console.log(`[Telegram] Usuario ${id_usuario} sin chat vinculado.`);
-      return false;
-    }
-    return this._sendRaw(link.chat_id, mensaje);
-  }
-
-  static async _sendToRepresentante(id_representante, mensaje) {
-    const link = TelegramModel.getChatRepresentante(id_representante);
-    if (!link?.chat_id) {
-      console.log(
-        `[Telegram] Representante ${id_representante} sin chat vinculado.`,
-      );
-      return false;
-    }
-    return this._sendRaw(link.chat_id, mensaje);
-  }
-
-  static async _sendRaw(chatId, mensaje) {
-    if (!bot) {
-      console.log("[Telegram] Bot inactivo; mensaje omitido.");
-      return false;
-    }
-
-    try {
-      await bot.sendMessage(chatId, mensaje);
-      return true;
-    } catch (error) {
-      console.warn("[Telegram] Error enviando mensaje:", error.message);
-      return false;
+      while (estado === "disponible") {
+        const entrega = ComunicacionModel.tomarEntrega();
+        if (!entrega) break;
+        try {
+          const enviado = await this._enviar(entrega.chat_id, entrega.mensaje, () => ComunicacionModel.vinculoDisponible(entrega));
+          ComunicacionModel.cerrarEntrega(entrega, enviado ? "enviado" : "fallido");
+        } catch (error) {
+          const status = error.response?.status;
+          ComunicacionModel.cerrarEntrega(entrega, "fallido", status === 403);
+          if (!status || status >= 500 || status === 401) estado = "sin_conexion";
+        }
+      }
+    } catch {
+      console.warn("[Telegram] No se pudo procesar la cola de avisos.");
+    } finally {
+      procesando = false;
     }
   }
 }

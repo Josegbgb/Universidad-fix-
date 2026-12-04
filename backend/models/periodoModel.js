@@ -1,4 +1,5 @@
 import { all, get, run, transaction } from "../src/db.js";
+import { aplazadasEnJunio, hayPendientesPorCerrar, hayRevisionSinNota } from "./cursadoModel.js";
 
 const FASES_PERIODO = [
   "finalizacion",
@@ -152,14 +153,6 @@ export class PeriodoModel {
     if (!faseBD) throw new Error("FASE_NO_ENCONTRADA");
     if (faseBD.abierta) throw new Error("FASE_YA_ABIERTA");
 
-    if (fase.startsWith("pendiente_")) {
-      const revision = this.getFase(id_periodo, "revision");
-      const especial = this.getFase(id_periodo, "revision_especial");
-      if (revision?.abierta || especial?.abierta) {
-        throw new Error("DEBE_CERRAR_REVISION_PRIMERO");
-      }
-    }
-
     // Cambio: solo abre fases permitidas por el estado del periodo.
     run(
       `UPDATE fases_periodo
@@ -235,15 +228,7 @@ export class PeriodoModel {
       throw new Error("FASE_REVISION_NO_ABIERTA");
     }
 
-    const pendientesSinNota = get(
-      `SELECT COUNT(*) AS total
-       FROM estudiante_asignatura_pendiente
-       WHERE id_periodo = ?
-         AND fase = 'revision'
-         AND nota_obtenida IS NULL AND inasistente = 0`,
-      [id_periodo],
-    );
-    if (pendientesSinNota.total > 0) {
+    if (hayRevisionSinNota(id_periodo)) {
       throw new Error("HAY_NOTAS_REVISION_PENDIENTES");
     }
 
@@ -258,6 +243,7 @@ export class PeriodoModel {
       [id_periodo],
     );
     if (!periodo) throw new Error("PERIODO_NO_VALIDO");
+    if (hayPendientesPorCerrar(id_periodo)) throw new Error("HAY_MATERIAS_PENDIENTES_POR_CERRAR");
 
     const nuevoNombre = this._siguienteNombrePeriodo(periodo.nombre);
     const siguienteExiste = get(
@@ -349,7 +335,7 @@ export class PeriodoModel {
       }
 
       // Cambio: pendiente_oct solo abre si alguien realmente arrastra materias.
-      if (resultados.conPendientes.length > 0) {
+      if (resultados.conPendientes.length > 0 || resultados.reprobados.some((estudiante) => estudiante.materias > 0)) {
         run(
           `UPDATE fases_periodo
            SET abierta = 1
@@ -490,10 +476,15 @@ export class PeriodoModel {
     id_nuevo_periodo,
     resultados,
   ) {
-    const gradoBase = this._getGradoBaseParaCierreRevision(
-      estudiante,
-      id_periodo_anterior,
-    );
+    const pendientesJunio = aplazadasEnJunio(estudiante.id_estudiante, id_periodo_anterior);
+    // Si falló junio, el grado que repite es su matrícula real del año recién cursado.
+    const gradoBase = pendientesJunio.length ? get(
+      `SELECT g.anio, g.seccion FROM rel_estudiante_grado reg
+       JOIN grados g ON g.id = reg.id_grado
+       WHERE reg.id_estudiante = ? AND reg.id_periodo = ? AND g.seccion <> 'U'
+       ORDER BY reg.activo DESC, reg.id DESC LIMIT 1`,
+      [estudiante.id_estudiante, id_periodo_anterior],
+    ) : this._getGradoBaseParaCierreRevision(estudiante, id_periodo_anterior);
     const mismoGrado = get(
       `SELECT id FROM grados WHERE anio = ? AND seccion = ?`,
       [gradoBase.anio, gradoBase.seccion],
@@ -517,9 +508,19 @@ export class PeriodoModel {
       [estudiante.id_estudiante, mismoGrado.id, id_nuevo_periodo],
     );
 
+    for (const materia of pendientesJunio) {
+      run(
+        `INSERT INTO estudiante_asignatura_pendiente
+           (id_estudiante, id_asignatura, id_grado_origen, id_periodo, fase, aprobada)
+         VALUES (?, ?, ?, ?, 'pendiente_oct', 0)`,
+        [estudiante.id_estudiante, materia.id_asignatura, materia.id_grado_origen, id_nuevo_periodo],
+      );
+    }
+
     resultados.reprobados.push({
       id_estudiante: estudiante.id_estudiante,
       id_grado: mismoGrado.id,
+      ...(pendientesJunio.length ? { motivo: "pendientes_junio", materias: pendientesJunio.length } : {}),
     });
   }
 

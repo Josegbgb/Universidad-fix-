@@ -14,6 +14,7 @@ import TableHead from "@mui/material/TableHead";
 import TableRow from "@mui/material/TableRow";
 import Typography from "@mui/material/Typography";
 import type { PlanillaFasePendiente } from "@/api/planilla";
+import { esOrientacion, literalDeNota, notaLapso } from "@calificaciones";
 import {
   obtenerMisRevisiones,
   type RevisionEstudiante,
@@ -150,7 +151,7 @@ export default function EstudianteFasesAcademicas({
               </TableCell>
               <TableCell>{faseLabel(row)}</TableCell>
               <TableCell>{row.asignatura}</TableCell>
-              <TableCell>{row.inasistente ? "IN" : (row.nota_obtenida ?? "-")}</TableCell>
+              <TableCell>{row.inasistente ? "IN" : ((esOrientacion(row.asignatura) ? literalDeNota(row.nota_obtenida) : notaLapso(row.nota_obtenida)) ?? "-")}</TableCell>
               <TableCell>
                 <Chip size="small" label={estado(row)} />
               </TableCell>

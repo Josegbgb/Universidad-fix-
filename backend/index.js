@@ -26,6 +26,7 @@ import { planillaRouter } from "./routes/planillaRoutes.js";
 import { planEstudioRouter } from "./routes/planEstudioRoutes.js";
 import { telegramRouter } from "./routes/telegramRoutes.js";
 import { authenticate, authorize } from "./src/middleware/auth.js";
+import { estadisticasRouter } from "./routes/estadisticasRoutes.js";
 import { TelegramService } from "./services/telegramService.js";
 const app = express();
 app.use(json());
@@ -74,6 +75,8 @@ app.use(
 );
 app.use("/promociones", ...soloAdmin, Promociones);
 app.use("/periodos", periodoRouter);
+// Restringe la consulta estadistica al rol administrativo existente.
+app.use("/estadisticas", ...soloAdmin, estadisticasRouter);
 // Cambio: ruta oficial singular para finalizacion.
 app.use("/finalizacion", ...soloAdmin, finalizacionRouter);
 app.use("/finalizaciones", ...soloAdmin, finalizacionRouter);

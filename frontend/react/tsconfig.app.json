@@ -8,7 +8,9 @@
     "skipLibCheck": true,
     "baseUrl": ".",
     "paths": {
-      "@/*": ["./src/*"]
+      "@/*": ["./src/*"],
+      "@calificaciones": ["../../shared/calificaciones.d.mts"],
+      "@documentos": ["../../shared/documentos.d.mts"]
     },
     /* Bundler mode */
     "moduleResolution": "bundler",

@@ -2,6 +2,14 @@ import { get, run, all } from "../src/db.js";
 
 import bcrypt from "bcryptjs";
 
+// La elegibilidad se vuelve a consultar en cada sesión protegida y en las entregas de Telegram.
+// El egreso bloquea el acceso conservando el estado administrativo anterior de la cuenta.
+export const CUENTA_HABILITADA = `u.activo = 1 AND u.deleted_at IS NULL AND CASE u.role
+  WHEN 'estudiante' THEN EXISTS (SELECT 1 FROM estudiantes e WHERE e.id_usuario = u.id AND e.deleted_at IS NULL AND e.egresado = 0)
+  WHEN 'profesor' THEN EXISTS (SELECT 1 FROM profesores p WHERE p.id_usuario = u.id AND p.deleted_at IS NULL)
+  WHEN 'admin' THEN EXISTS (SELECT 1 FROM administradores a WHERE a.id_usuario = u.id AND a.deleted_at IS NULL)
+  ELSE 0 END`;
+
 export class UserModel {
   static create({ email, password, role, must_change_password = 1 }) {
     const hashed = bcrypt.hashSync(password, 10);
@@ -25,7 +33,11 @@ export class UserModel {
 
     return all(
       `
-    SELECT u.id, u.email, u.role, u.activo, u.created_at,
+    SELECT u.id, u.email, u.role, CASE WHEN ${CUENTA_HABILITADA} THEN 1 ELSE 0 END AS activo, u.created_at,
+      COALESCE(e.egresado, 0) AS egresado,
+      CASE u.role WHEN 'estudiante' THEN e.id IS NULL OR e.deleted_at IS NOT NULL
+        WHEN 'profesor' THEN p.id IS NULL OR p.deleted_at IS NOT NULL
+        WHEN 'admin' THEN a.id IS NULL OR a.deleted_at IS NOT NULL END AS perfil_inactivo,
       COALESCE(p.nombre, e.nombre, a.nombre) AS nombre,
       COALESCE(p.apellido, e.apellido, a.apellido) AS apellido,
       COALESCE(p.cedula, e.cedula, a.cedula) AS cedula
@@ -42,6 +54,14 @@ export class UserModel {
 
   static findByEmail(email) {
     return get("SELECT * FROM usuarios WHERE email = ?", [email]);
+  }
+
+  static cuentaHabilitada(id) {
+    return get(`SELECT u.id, u.role, u.email FROM usuarios u WHERE u.id = ? AND ${CUENTA_HABILITADA}`, [id]);
+  }
+
+  static esEgresado(id) {
+    return Boolean(get("SELECT 1 FROM estudiantes WHERE id_usuario = ? AND egresado = 1", [id]));
   }
   static updateEmail(id, email) {
     return run(

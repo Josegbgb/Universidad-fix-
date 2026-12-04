@@ -1,4 +1,5 @@
 import z from "zod";
+import { TIPOS_DOCUMENTO, documentoParaGuardar } from "../../shared/documentos.mjs";
 
 const studentSchema = z
   .object({
@@ -10,14 +11,8 @@ const studentSchema = z
       invalid_type_error: "Apellido debe ser texto",
       required_error: "Apellido del estudiante es obligatorio",
     }),
-    cedula: z
-      .number({
-        invalid_type_error: "Debe ser datos numericos, sin decimales",
-        required_error: "Se necesita numero de cedula",
-      })
-      .int()
-      .min(1000000, { message: "Numero de cedula debe ser mayor a 26000000" })
-      .max(50000000, { message: "Numero de cedula debe ser menor a 34000000" }),
+    cedula: z.union([z.number().int(), z.string()]),
+    tipo_documento: z.enum(TIPOS_DOCUMENTO).optional(),
     correo: z.string({
       invalid_type_error: "Correo debe ser texto",
       required_error: "Correo del estudiante es obligatorio",
@@ -144,16 +139,26 @@ const representanteSchema = z
 //
 //
 export function validarEstudiante(object) {
-  return studentSchema.safeParse(object);
+  return conDocumentoNormalizado(studentSchema).safeParse(object);
 }
 
 export function validarParcialEstudiante(object) {
-  return studentSchema
-    .partial()
+  return conDocumentoNormalizado(studentSchema.partial()
     .refine((data) => Object.keys(data).length > 0, {
       message: "Debe enviar al menos un campo para actualizar.",
-    })
-    .safeParse(object);
+    })).safeParse(object);
+}
+
+function conDocumentoNormalizado(schema) {
+  return schema.transform(({ tipo_documento, cedula, ...data }, ctx) => {
+    if (cedula === undefined && tipo_documento === undefined) return data;
+    const documento = documentoParaGuardar(cedula, tipo_documento);
+    if (documento === null) {
+      ctx.addIssue({ code: "custom", path: ["cedula"], message: "Introduce un número de documento válido para el tipo seleccionado." });
+      return z.NEVER;
+    }
+    return { ...data, cedula: documento };
+  });
 }
 
 export function validarRepresentante(object) {

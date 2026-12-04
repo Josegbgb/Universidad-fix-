@@ -7,6 +7,7 @@ import { validarProfesor } from "../schemas/profesorSchema.js";
 import { validarEstudiante } from "../schemas/estudianteSchema.js";
 import { validarAdministrador } from "../schemas/administradorSchema.js";
 import bcrypt from "bcryptjs";
+import { separarDocumento } from "../../shared/documentos.mjs";
 
 const JWT_SECRET = process.env.JWT_SECRET || "secret_dev_change_me";
 const TOKEN_EXPIRES = "8h";
@@ -48,6 +49,9 @@ export class UserController {
 
       const user = result; // ya es el usuario válido
 
+      if (user.role === "estudiante" && UserModel.esEgresado(user.id)) {
+        return res.status(403).json(jsonResponse(403, { error: "El estudiante egresado ya no tiene acceso al sistema" }));
+      }
       if (user.activo === 0) {
         return res
           .status(403)
@@ -154,6 +158,7 @@ export class UserController {
         direccion,
       } = req.body;
       let adminData = null;
+      let estudianteData = null;
 
       // ================================
       // ✅ VALIDAR PERFIL ANTES DE CREAR USER
@@ -180,8 +185,13 @@ export class UserController {
           nombre,
           apellido,
           cedula,
+          tipo_documento: req.body.tipo_documento,
           correo,
           telefono,
+          lugar_nacimiento: req.body.lugar_nacimiento,
+          entidad_federal: req.body.entidad_federal,
+          sexo: req.body.sexo,
+          fecha_nacimiento: req.body.fecha_nacimiento,
         });
 
         if (!valid.success) {
@@ -189,6 +199,7 @@ export class UserController {
             .status(400)
             .json(jsonResponse(400, { error: valid.error.issues }));
         }
+        estudianteData = valid.data;
       }
 
       if (role === "admin") {
@@ -228,7 +239,7 @@ export class UserController {
       const tempPassword =
         role === "admin"
           ? String(req.body.password || "Admin123*")
-          : String(cedula);
+          : separarDocumento(estudianteData?.cedula ?? cedula).numero;
 
       const user = UserModel.create({
         email,
@@ -251,22 +262,27 @@ export class UserController {
       }
 
       if (role === "estudiante") {
-        run(
-          `INSERT INTO estudiantes 
-         (nombre, apellido, cedula, correo, telefono, lugar_nacimiento, entidad_federal, id_usuario)
-         VALUES (?,?,?,?,?,?,?,?)`,
+        const estudianteResult = run(
+          `INSERT INTO estudiantes
+         (nombre, apellido, cedula, correo, telefono, lugar_nacimiento, entidad_federal, sexo, fecha_nacimiento, id_usuario)
+         VALUES (?,?,?,?,?,?,?,?,?,?)`,
           [
             nombre,
             apellido,
-            cedula,
+            estudianteData.cedula,
             correo,
-            telefono,
-            // Cambio: permite alta administrativa con datos oficiales opcionales.
-            req.body.lugar_nacimiento ?? null,
-            req.body.entidad_federal ?? null,
+            estudianteData.telefono,
+            estudianteData.lugar_nacimiento,
+            estudianteData.entidad_federal,
+            estudianteData.sexo,
+            estudianteData.fecha_nacimiento,
             user.id,
           ],
         );
+        if (estudianteResult?.error) {
+          await UserModel.delete(user.id);
+          return res.status(409).json(jsonResponse(409, { error: estudianteResult.error }));
+        }
       }
 
       if (role === "admin") {
@@ -417,7 +433,7 @@ export class UserController {
           .json(jsonResponse(404, { error: "Perfil no encontrado" }));
       }
 
-      const tempPassword = String(perfil.cedula);
+      const tempPassword = separarDocumento(perfil.cedula).numero;
 
       UserModel.updatePassword(id, tempPassword);
 
@@ -470,6 +486,9 @@ export class UserController {
         );
       }
 
+      if (user.role === "estudiante" && UserModel.esEgresado(user.id)) {
+        return res.status(409).json(jsonResponse(409, { error: "El acceso está inactivo por egreso." }));
+      }
       const nuevoEstado = user.activo === 1 ? 0 : 1;
 
       UserModel.toggleActive(id, nuevoEstado);

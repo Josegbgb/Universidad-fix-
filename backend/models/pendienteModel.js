@@ -1,6 +1,7 @@
 import { all, get, run, transaction } from "../src/db.js";
-
-const NOTA_MINIMA = 10;
+import { esOrientacion, leerNota, notaAprobada } from "../../shared/calificaciones.mjs";
+import { hayPendientesPorCerrar } from "./cursadoModel.js";
+import { PeriodoModel } from "./periodoModel.js";
 const SECUENCIA_FASES = [
   "pendiente_oct",
   "pendiente_dic",
@@ -58,29 +59,26 @@ export class PendienteModel {
 
   static registrarNota({ id_pendiente, nota, fase }) {
     this._validarFase(fase);
-    // Cambio: "IN" (inasistente) se guarda como nota 0 con inasistente = 1.
-    const esIN = typeof nota === "string" && nota.trim().toUpperCase() === "IN";
-    if (!esIN && (nota === null || nota === undefined || Number.isNaN(Number(nota)))) {
-      throw new Error("NOTA_REQUERIDA");
-    }
-    const valor = esIN ? null : Number(nota);
-
     const pendiente = get(
-      `SELECT * FROM estudiante_asignatura_pendiente
-       WHERE id = ? AND fase = ?`,
+      `SELECT eap.*, a.nombre AS asignatura FROM estudiante_asignatura_pendiente eap
+       JOIN asignaturas a ON a.id = eap.id_asignatura
+       WHERE eap.id = ? AND eap.fase = ?`,
       [id_pendiente, fase],
     );
     if (!pendiente) throw new Error("PENDIENTE_NO_ENCONTRADO");
     if (pendiente.aprobada) throw new Error("MATERIA_YA_APROBADA");
 
     const faseBD = get(
-      `SELECT abierta FROM fases_periodo
-       WHERE id_periodo = ? AND fase = ?`,
+      `SELECT f.abierta FROM fases_periodo f JOIN periodos_escolares p ON p.id = f.id_periodo
+       WHERE f.id_periodo = ? AND f.fase = ? AND p.cerrado = 0`,
       [pendiente.id_periodo, fase],
     );
     if (!faseBD?.abierta) throw new Error("FASE_PENDIENTE_CERRADA");
 
-    const aprobada = esIN ? 0 : valor >= NOTA_MINIMA ? 1 : 0;
+    const valor = leerNota(nota, esOrientacion(pendiente.asignatura));
+    if (valor === null) throw new Error("NOTA_REQUERIDA");
+    const esIN = valor === "IN";
+    const aprobada = Number(notaAprobada(valor));
 
     run(
       `UPDATE estudiante_asignatura_pendiente
@@ -89,7 +87,7 @@ export class PendienteModel {
            aprobada = ?,
            aprobada_en_fase = ?
        WHERE id = ?`,
-      [valor, esIN ? 1 : 0, aprobada, aprobada ? fase : null, id_pendiente],
+      [esIN ? null : valor, esIN ? 1 : 0, aprobada, aprobada ? fase : null, id_pendiente],
     );
 
     return { registrado: true, aprobada: aprobada === 1 };
@@ -165,6 +163,7 @@ export class PendienteModel {
          eap.fase,
          a.nombre AS asignatura,
          eap.nota_obtenida,
+         eap.inasistente,
          eap.aprobada,
          eap.aprobada_en_fase
        FROM estudiante_asignatura_pendiente eap
@@ -183,14 +182,14 @@ export class PendienteModel {
     this._validarFase(fase);
 
     const faseBD = get(
-      `SELECT * FROM fases_periodo
-       WHERE id_periodo = ? AND fase = ? AND abierta = 1`,
+      `SELECT f.* FROM fases_periodo f JOIN periodos_escolares p ON p.id = f.id_periodo
+       WHERE f.id_periodo = ? AND f.fase = ? AND f.abierta = 1 AND p.activo = 1 AND p.cerrado = 0`,
       [id_periodo, fase],
     );
     if (!faseBD) throw new Error("FASE_NO_ABIERTA");
 
     const estudiantes = all(
-      `SELECT DISTINCT id_estudiante, id_grado_origen AS id_grado
+      `SELECT DISTINCT id_estudiante
        FROM estudiante_asignatura_pendiente
        WHERE id_periodo = ?
          AND fase = ?
@@ -225,7 +224,7 @@ export class PendienteModel {
                 [
                   estudiante.id_estudiante,
                   materia.id_asignatura,
-                  estudiante.id_grado,
+                  materia.id_grado_origen,
                   id_periodo,
                   siguienteFase,
                 ],
@@ -238,9 +237,16 @@ export class PendienteModel {
               materias: materias.map((materia) => materia.asignatura),
             });
           } else {
+            const matricula = get(
+              `SELECT reg.id_grado FROM rel_estudiante_grado reg JOIN grados g ON g.id = reg.id_grado
+               WHERE reg.id_estudiante = ? AND reg.id_periodo = ? AND g.seccion <> 'U'
+               ORDER BY reg.activo DESC, reg.id DESC LIMIT 1`,
+              [estudiante.id_estudiante, id_periodo],
+            );
+            if (!matricula) throw new Error("SIN_GRADO_EN_PERIODO");
             this._registrarEstado(
               estudiante.id_estudiante,
-              estudiante.id_grado,
+              matricula.id_grado,
               id_periodo,
               "reprobado",
             );
@@ -274,9 +280,17 @@ export class PendienteModel {
           [id_periodo, siguienteFase],
         );
       }
+
+      // Si Finalización ya terminó sin Revisión, la última fase pendiente habilita el avance.
+      if (PeriodoModel.getFase(id_periodo, "finalizacion")?.cerrada_at &&
+          !PeriodoModel.getFase(id_periodo, "revision")?.abierta &&
+          !PeriodoModel.getFase(id_periodo, "revision_especial")?.abierta &&
+          !hayPendientesPorCerrar(id_periodo)) {
+        resultados.avance = PeriodoModel.avanzarSiguientePeriodo(id_periodo);
+      }
     });
 
-    cerrar();
+    cerrar.immediate();
     return resultados;
   }
 
@@ -291,6 +305,7 @@ export class PendienteModel {
          g.seccion,
          eap.fase,
          eap.nota_obtenida,
+         eap.inasistente,
          eap.aprobada,
          eap.aprobada_en_fase,
          eap.created_at
@@ -311,6 +326,8 @@ export class PendienteModel {
          a.id AS id_asignatura,
          a.nombre AS asignatura,
          eap.nota_obtenida,
+         eap.inasistente,
+         eap.id_grado_origen,
          eap.aprobada,
          eap.aprobada_en_fase
        FROM estudiante_asignatura_pendiente eap
@@ -331,6 +348,7 @@ export class PendienteModel {
          a.id AS id_asignatura,
          a.nombre AS asignatura,
          eap.nota_obtenida,
+         eap.inasistente,
          eap.aprobada,
          eap.aprobada_en_fase
        FROM estudiante_asignatura_pendiente eap
@@ -370,7 +388,7 @@ export class PendienteModel {
          (id_estudiante, id_grado, id_periodo, estado)
        VALUES (?, ?, ?, ?)
        ON CONFLICT(id_estudiante, id_periodo)
-       DO UPDATE SET estado = excluded.estado`,
+       DO UPDATE SET estado = excluded.estado, id_grado = excluded.id_grado`,
       [id_estudiante, id_grado, id_periodo, estado],
     );
   }

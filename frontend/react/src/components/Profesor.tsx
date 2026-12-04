@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import type { Profesores } from "../interfaces/interface.ts";
 import { obtenerAsignatura } from "@/api/grados.ts";
 import {
@@ -8,6 +8,9 @@ import {
   obtenerProfesorPorId,
 } from "@/api/profesores.ts";
 import ButtonMUI from "@mui/material/Button";
+import { Box, Stack, Typography } from "@mui/material";
+import AddIcon from "@mui/icons-material/Add";
+import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import { EliminarEstudiante } from "./svg.tsx";
 import { SortableTable } from "./ui/Table";
 import { OptionsModal } from "./ui/BasicModal.tsx";
@@ -88,7 +91,7 @@ export default function Profesor() {
   // ======================
   const columnas = [
     { label: "Asignatura", key: "asignatura", sortable: true, width: 220 },
-    { label: "Año y Seccion", key: "anio", sortable: true, width: 140 },
+    { label: "Año y sección", key: "anio", sortable: true, width: 140 },
     {
       label: "Opciones",
       key: "acciones",
@@ -108,6 +111,8 @@ export default function Profesor() {
       <ButtonMUI
         variant="outlined"
         color="error"
+      size="small"
+      aria-label={`Quitar ${est.asignatura} de ${est.anio} ${est.seccion}`}
         onClick={() => {
           setAsignaturaAEliminar({
             id_relacion: est.id!,
@@ -128,45 +133,42 @@ export default function Profesor() {
   // ======================
   return (
     <>
-      <InfoProfesor
-        nombre={profesorInfo?.nombre || "Profesor no disponible"}
-        apellido={profesorInfo?.apellido || "Apellido no disponible"}
-        cedula={profesorInfo?.cedula || 0}
-        correo={profesorInfo?.correo || "Correo no disponible"}
-        telefono={profesorInfo?.telefono || "Teléfono no disponible"}
-        direccion={profesorInfo?.direccion || undefined}
-        asignaturas={profesorInfo?.asignaturas_capaces || []}
-        asignaturasDisponibles={asignaturasCapaces}
-        onSave={guardarProfesor}
-      />
-      <div
-        style={{
-          margin: "20px 0",
-          display: "flex",
-          justifyContent: "center",
-        }}
-      >
-        <ButtonMUI
-          variant="contained"
-          onClick={() => setBuscarAsignatura(true)}
-        >
-          Agregar asignatura
-        </ButtonMUI>
-      </div>
-
-      {profesores.length === 0 ? (
-        <div style={{ textAlign: "center", padding: "20px" }}>
-          Sin asignaturas
-        </div>
-      ) : (
-        <SortableTable
-          columns={columnas}
-          maxWidth={1200}
-          rows={filas}
+      {/* La ficha y su tabla comparten un ancho centrado en la vista del profesor. */}
+      <Stack spacing={3} sx={{ width: { xs: "100%", lg: "90%" }, mx: "auto", minWidth: 0 }}>
+        <Box>
+          <ButtonMUI component={Link} to="/admin/dashboard/profesores" startIcon={<ArrowBackIcon />} sx={{ textTransform: "none" }}>
+            Profesores
+          </ButtonMUI>
+        </Box>
+        <InfoProfesor
+          nombre={profesorInfo?.nombre || "Profesor no disponible"}
+          apellido={profesorInfo?.apellido || "Apellido no disponible"}
+          cedula={profesorInfo?.cedula || 0}
+          correo={profesorInfo?.correo || "Correo no disponible"}
+          telefono={profesorInfo?.telefono || "Teléfono no disponible"}
+          direccion={profesorInfo?.direccion || undefined}
+          asignaturas={profesorInfo?.asignaturas_capaces || []}
+          asignaturasDisponibles={asignaturasCapaces}
+          onSave={guardarProfesor}
         />
-      )}
-
-      {/* ================= MODAL BUSCAR ================= */}
+        <Box component="section" aria-labelledby="profesor-asignaturas">
+          <Stack direction="row" alignItems="center" justifyContent="space-between" gap={2} flexWrap="wrap">
+            <Typography id="profesor-asignaturas" component="h2" variant="h6" fontWeight={700}>
+              Asignaturas por año y sección
+            </Typography>
+            <ButtonMUI variant="contained" startIcon={<AddIcon />} onClick={() => setBuscarAsignatura(true)}>
+              Agregar asignatura
+            </ButtonMUI>
+          </Stack>
+          {profesores.length ? (
+            <SortableTable columns={columnas} rows={filas} responsive />
+          ) : (
+            <Typography color="text.secondary" sx={{ mt: 2, py: 3, textAlign: "center", border: 1, borderColor: "divider", borderRadius: 2 }}>
+              Este profesor no tiene asignaturas asignadas.
+            </Typography>
+          )}
+        </Box>
+      </Stack>
 
       {/* ================= ALERT ================= */}
       {showAlert && (

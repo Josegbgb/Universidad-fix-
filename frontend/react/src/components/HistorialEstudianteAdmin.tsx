@@ -9,23 +9,14 @@ import IconButton from "@mui/material/IconButton";
 import { Save, ArrowBack } from "@mui/icons-material";
 import { Button, Box } from "@mui/material";
 import { useLocation } from "react-router-dom";
+import { esOrientacion, leerNota, notaAprobada } from "@calificaciones";
+import { construirFilas, type GradoHistorial } from "@/utils/historialCalificaciones";
 
-
-type NotaRaw = { asignatura: string; lapso: number; nota: number | "IN" };
-type GradoHistorial = { anio: number; seccion: string; notas: NotaRaw[] };
 
 type HistorialData = {
   nombre: string;
   apellido: string;
   historial: GradoHistorial[];
-};
-
-type Fila = {
-  asignatura: string;
-  lapso1: string;
-  lapso2: string;
-  lapso3: string;
-  definitiva: string;
 };
 
 const columnas = [
@@ -35,33 +26,6 @@ const columnas = [
   { label: "Lapso 3", key: "lapso3" },
   { label: "Definitiva", key: "definitiva", sortable: true },
 ] as const;
-
-// IN (inasistente) se muestra como "IN", pero cuenta como 0 en el promedio
-const num = (n: number | "IN") => (n === "IN" ? 0 : Number(n));
-
-function construirFilas(notas: NotaRaw[]): Fila[] {
-  const agrupado: Record<string, NotaRaw[]> = {};
-
-  notas.forEach((n) => {
-    if (!agrupado[n.asignatura]) agrupado[n.asignatura] = [];
-    agrupado[n.asignatura].push(n);
-  });
-
-  return Object.entries(agrupado).map(([asignatura, ns]) => {
-    const l1 = ns.find((n) => n.lapso === 1)?.nota ?? 0;
-    const l2 = ns.find((n) => n.lapso === 2)?.nota ?? 0;
-    const l3 = ns.find((n) => n.lapso === 3)?.nota ?? 0;
-    const definitiva = ((num(l1) + num(l2) + num(l3)) / 3).toFixed(2);
-
-    return {
-      asignatura,
-      lapso1: String(l1),
-      lapso2: String(l2),
-      lapso3: String(l3),
-      definitiva,
-    };
-  });
-}
 
 export default function HistorialEstudianteAdmin() {
   const location = useLocation();
@@ -169,21 +133,9 @@ export default function HistorialEstudianteAdmin() {
         { align: "center" },
       );
 
-      // CONSTRUIR FILAS
-      const agrupado: Record<string, any[]> = {};
-      grado.notas.forEach((n) => {
-        if (!agrupado[n.asignatura]) agrupado[n.asignatura] = [];
-        agrupado[n.asignatura].push(n);
-      });
-
-      const body = Object.entries(agrupado).map(([asignatura, ns]) => {
-        const l1 = ns.find((n) => n.lapso === 1)?.nota ?? 0;
-        const l2 = ns.find((n) => n.lapso === 2)?.nota ?? 0;
-        const l3 = ns.find((n) => n.lapso === 3)?.nota ?? 0;
-        const definitiva = ((num(l1) + num(l2) + num(l3)) / 3).toFixed(2);
-
-        return [asignatura, l1, l2, l3, definitiva];
-      });
+      const body = construirFilas(grado.notas).map(({ asignatura, lapso1, lapso2, lapso3, definitiva }) => [
+        asignatura, lapso1, lapso2, lapso3, definitiva,
+      ]);
       const tableWidth = 70 + 22 + 22 + 22 + 28; // Suma de los anchos de columna (aprox 164)
       const marginLeft = (pageWidth - tableWidth) / 2;
       // TABLA
@@ -210,10 +162,10 @@ export default function HistorialEstudianteAdmin() {
         },
         didParseCell: (data) => {
           if (data.column.index === 4 && data.section === "body") {
-            const val = parseFloat(String(data.cell.raw));
-            if (!isNaN(val)) {
+            const val = leerNota(data.cell.raw, esOrientacion(data.row.cells[0]?.text[0]));
+            if (val !== null) {
               data.cell.styles.textColor =
-                val >= 10 ? [0, 128, 0] : [200, 0, 0];
+                notaAprobada(val) ? [0, 128, 0] : [200, 0, 0];
               data.cell.styles.fontStyle = "bold";
             }
           }

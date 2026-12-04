@@ -19,6 +19,7 @@ import {
 } from "./svg.tsx";
 
 import BasicModal from "./ui/AgregarEstudianteComponent.tsx";
+import { formatearDocumento } from "@documentos";
 import { OptionsModal } from "./ui/BasicModal.tsx";
 import { DisponiblesAgregar } from "./DisponiblesAgregar.tsx";
 import jsPDF from "jspdf";
@@ -34,7 +35,7 @@ import Typography from "@mui/material/Typography";
 type FilaEstudiante = {
   nombre: string;
   apellido: string;
-  cedula: number;
+  cedula: string;
   telefono: string;
   correo: string;
   lugar_nacimiento: string;
@@ -91,7 +92,7 @@ function EstudiantesComponent() {
   const dataParaPDF = estudiantes.map((est) => ({
     nombre: est.nombre,
     apellido: est.apellido,
-    cedula: est.cedula,
+    cedula: formatearDocumento(est.cedula),
     telefono: est.telefono || "-",
     correo: est.correo || "-",
     // Cambio: datos oficiales incluidos en reportes de estudiantes.
@@ -236,7 +237,7 @@ function EstudiantesComponent() {
   }> = [
     { label: "Nombre", key: "nombre", sortable: true, width: 150 },
     { label: "Apellido", key: "apellido", sortable: true, width: 150 },
-    { label: "Cédula", key: "cedula", sortable: true, width: 130 },
+    { label: "Documento", key: "cedula", sortable: true, width: 145 },
     { label: "Teléfono", key: "telefono", width: 130 },
     { label: "Correo", key: "correo", sortable: true, width: 220 },
     { label: "Lugar de nacimiento", key: "lugar_nacimiento", width: 180 },
@@ -257,7 +258,8 @@ function EstudiantesComponent() {
     return (
       est.nombre.toLowerCase().includes(texto) ||
       est.apellido.toLowerCase().includes(texto) ||
-      est.cedula.toString().includes(texto) ||
+      String(est.cedula).toLowerCase().includes(texto) ||
+      formatearDocumento(est.cedula).toLowerCase().includes(texto) ||
       (est.correo || "").toLowerCase().includes(texto) ||
       (est.telefono || "").includes(texto) ||
       // Cambio: permite buscar por datos oficiales de nacimiento.
@@ -280,7 +282,7 @@ function EstudiantesComponent() {
     return {
       nombre: est.nombre,
       apellido: est.apellido,
-      cedula: est.cedula,
+      cedula: formatearDocumento(est.cedula),
       telefono: est.telefono || "-",
       correo: est.correo || "-",
       lugar_nacimiento: est.lugar_nacimiento || "-",

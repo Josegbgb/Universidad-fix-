@@ -3,6 +3,7 @@ import {
   useMemo,
   useState,
   useCallback,
+  useRef,
   type ReactNode
 } from "react";
 import Box from "@mui/material/Box";
@@ -21,6 +22,8 @@ import InputAdornment from "@mui/material/InputAdornment";
 import SearchIcon from "@mui/icons-material/Search";
 import CloseIcon from "@mui/icons-material/Close";
 import TextField from "@mui/material/TextField";
+import { esOrientacion, leerNota, literalDeNota, notaLapso } from "@calificaciones";
+import { formatearDocumento } from "@documentos";
 import Typography from "@mui/material/Typography";
 import PrintIcon from "@mui/icons-material/Print";
 import LockIcon from "@mui/icons-material/Lock";
@@ -28,7 +31,7 @@ import DoneIcon from "@mui/icons-material/Done";
 import AddIcon from "@mui/icons-material/Add";
 import PowerSettingsNewIcon from "@mui/icons-material/PowerSettingsNew";
 import type { Grados } from "@/interfaces/interface";
-import { obtenerGrados } from "@/api/grados";
+import { obtenerGrados, obtenerGradosDelPeriodo } from "@/api/grados";
 import { CODIGO_PLAN_PLANILLA } from "@/api/planesEstudio";
 
 
@@ -72,12 +75,22 @@ import {
 
 type AcademicMode = "finalizacion" | "revision" | "pendiente";
 
+export type ContextoAcademico = {
+  periodo?: PeriodoEscolar;
+  grados: Grados[];
+  cargandoGrados: boolean;
+  errorGrados?: string;
+};
+
 type AcademicProcessProps = {
   mode: AcademicMode;
   hideTitle?: boolean;
   allowPeriodCreation?: boolean;
   refreshKey?: number; // Cambio: fuerza recarga de grados
-  children?: ReactNode;
+  periodoConsultado?: number;
+  onCambiarPeriodo?: (idPeriodo: number) => void;
+  renderEncabezado?: (contexto: ContextoAcademico) => ReactNode;
+  children?: (contexto: ContextoAcademico) => ReactNode;
 };
 
 type EstudianteAcademico =
@@ -85,7 +98,9 @@ type EstudianteAcademico =
   | EstudianteRevision
   | EstudiantePendiente;
 
-type GradoTrabajo = Pick<Grados, "id" | "anio" | "seccion"> & {
+const FILAS_VACIAS: EstudianteAcademico[] = [];
+
+type GradoTrabajo = Grados & {
   total?: number;
 };
 
@@ -136,7 +151,7 @@ function normalizarTexto(valor: unknown) {
 
 // Cambio: IN es distinto de sin nota; solo cuenta como "sin nota" si no hay nota ni IN.
 function materiaSinNota(materia: {
-  nota_obtenida: number | null;
+  nota_obtenida: MateriaRevision["nota_obtenida"];
   inasistente?: number;
 }) {
   return (
@@ -150,62 +165,66 @@ export default function AcademicProcess({
   hideTitle = false,
   allowPeriodCreation = false,
   refreshKey = 0,
+  periodoConsultado,
+  onCambiarPeriodo,
+  renderEncabezado,
   children,
 }: AcademicProcessProps) {
   const [periodos, setPeriodos] = useState<PeriodoEscolar[]>([]);
-  const [periodoId, setPeriodoId] = useState<number | "">("");
-  const [resumen, setResumen] = useState<PeriodoResumen | null>(null);
+  const [periodoBase, setPeriodoBase] = useState<number | "">("");
+  const periodoSeleccionado = periodos.find((p) => p.id === periodoConsultado)
+    ?? periodos.find((p) => p.id === periodoBase);
+  const periodoId = periodoSeleccionado?.id ?? "";
+  const [resumenCargado, setResumen] = useState<PeriodoResumen | null>(null);
+  const resumen = resumenCargado?.id === periodoId ? resumenCargado : null;
   const [grados, setGrados] = useState<Grados[]>([]);
+  const [gradosHistoricos, setGradosHistoricos] = useState<{ periodo: number; grados: Grados[]; error?: string }>();
   const [gradoId, setGradoId] = useState<number | "">("");
   const [fasePendiente, setFasePendiente] =
     useState<PlanillaFasePendiente>("pendiente_oct");
-  const [rows, setRows] = useState<EstudianteAcademico[]>([]);
+  const [filasCargadas, setFilasCargadas] = useState<{ periodo: number; filas: EstudianteAcademico[] }>();
+  const rows = filasCargadas?.periodo === periodoId ? filasCargadas.filas : FILAS_VACIAS;
+  const solicitudFilas = useRef(0);
+  const solicitudResumen = useRef(0);
   const [notas, setNotas] = useState<Record<number, string>>({});
   const [loading, setLoading] = useState(false);
   const [mensaje, setMensaje] = useState("");
   const [error, setError] = useState("");
   const [errorNota, setErrorNota] = useState("");
 
-    // Cambio: buscador y filtro rápido para cargar notas.
+  // Cambio: buscador y filtro rápido para cargar notas.
   const [busqueda, setBusqueda] = useState("");
   const [soloSinNota, setSoloSinNota] = useState(false);
- 
+
   const [nuevoPeriodo, setNuevoPeriodo] = useState({
     nombre: sugerirNombrePeriodo(),
     fecha_inicio: "",
     fecha_fin: "",
   });
-
-
   const cargarTrabajo = useCallback(async () => {
-  if (!periodoId) return;
+    if (!periodoId) return;
 
-  setLoading(true);
-  setError("");
+    // Solo la última consulta puede actualizar los datos al cambiar de período.
+    const solicitud = ++solicitudFilas.current;
+    setLoading(true);
+    setError("");
 
-  try {
-    const id = Number(periodoId);
-
-    if (mode === "finalizacion") {
-      setRows(await obtenerEstudiantesFinalizacion(id));
+    try {
+      const filas = mode === "finalizacion" ? await obtenerEstudiantesFinalizacion(periodoId)
+        : mode === "revision" ? await obtenerEstudiantesRevision(periodoId)
+        : await obtenerEstudiantesPendientes(periodoId, fasePendiente);
+      if (solicitud === solicitudFilas.current) {
+        setFilasCargadas({ periodo: periodoId, filas });
+      }
+    } catch (err) {
+      if (solicitud === solicitudFilas.current) {
+        setFilasCargadas({ periodo: periodoId, filas: [] });
+        setError(err instanceof Error ? err.message : "ERROR_CARGA");
+      }
+    } finally {
+      if (solicitud === solicitudFilas.current) setLoading(false);
     }
-
-    if (mode === "revision") {
-      setRows(await obtenerEstudiantesRevision(id));
-    }
-
-    if (mode === "pendiente") {
-      setRows(await obtenerEstudiantesPendientes(id, fasePendiente));
-    }
-
-  } catch (err) {
-    setRows([]);
-    setError(err instanceof Error ? err.message : "ERROR_CARGA");
-
-  } finally {
-    setLoading(false);
-  }
-}, [periodoId, mode, fasePendiente]);
+  }, [periodoId, mode, fasePendiente]);
 
   useEffect(() => {
     cargarBase();
@@ -216,16 +235,11 @@ export default function AcademicProcess({
     cargarResumen(Number(periodoId));
   }, [periodoId]);
 
+  useEffect(() => {
+    void cargarTrabajo();
+  }, [cargarTrabajo]);
 
-
-
-useEffect(() => {
-  if (!periodoId) return;
-
-  cargarTrabajo();
-
-}, [periodoId, mode, fasePendiente, cargarTrabajo]);
-    // Cambio: recarga los grados cuando se crea, elimina, habilita o deshabilita uno
+  // Cambio: recarga los grados cuando se crea, elimina, habilita o deshabilita uno.
   useEffect(() => {
     if (refreshKey === 0) return;
     obtenerGrados()
@@ -233,10 +247,23 @@ useEffect(() => {
       .catch(() => {});
   }, [refreshKey]);
 
+  const consultarHistorico = mode === "finalizacion" && periodoSeleccionado?.cerrado === 1;
+  useEffect(() => {
+    if (!consultarHistorico || !periodoId) return;
+    const controller = new AbortController();
+    obtenerGradosDelPeriodo(periodoId, controller.signal).then((grados) => {
+      if (!controller.signal.aborted) setGradosHistoricos({ periodo: periodoId, grados });
+    }).catch((error: Error) => {
+      if (!controller.signal.aborted) setGradosHistoricos({ periodo: periodoId, grados: [], error: error.message });
+    });
+    return () => controller.abort();
+  }, [consultarHistorico, periodoId]);
+
+  const gradosDelPeriodo = gradosHistoricos?.periodo === periodoId ? gradosHistoricos : undefined;
   const gradosDisponibles = useMemo<GradoTrabajo[]>(() => {
     if (mode === "finalizacion") {
-      return grados
-        .filter((grado) => grado.seccion !== "U")
+      return (consultarHistorico ? gradosDelPeriodo?.grados ?? [] : grados)
+        .filter((grado) => grado.seccion.trim().toUpperCase() !== "U")
         .sort(ordenarGrados);
     }
 
@@ -258,7 +285,14 @@ useEffect(() => {
     });
 
     return Array.from(agrupados.values()).sort(ordenarGrados);
-  }, [grados, mode, rows]);
+  }, [consultarHistorico, gradosDelPeriodo, grados, mode, rows]);
+
+  const contexto: ContextoAcademico = {
+    periodo: periodoSeleccionado,
+    grados: gradosDisponibles,
+    cargandoGrados: consultarHistorico && !gradosDelPeriodo,
+    errorGrados: consultarHistorico ? gradosDelPeriodo?.error : undefined,
+  };
 
   const rowsVisibles = useMemo(() => {
     if (!gradoId) return [];
@@ -315,12 +349,8 @@ useEffect(() => {
     return resumen?.fases.find((item: FasePeriodo) => item.fase === fase);
   }, [fasePendiente, mode, resumen]);
 
-  const periodoSeleccionado = useMemo(
-    () => periodos.find((periodo) => periodo.id === Number(periodoId)),
-    [periodoId, periodos],
-  );
   const hayPeriodoActivo = periodos.some((periodo) => periodo.activo === 1);
-  const faseAbierta = Boolean(faseActual?.abierta);
+  const faseAbierta = !periodoSeleccionado?.cerrado && Boolean(faseActual?.abierta);
     // Cambio: la planilla oficial solo funciona con el plan 31060 habilitado.
   const planHabilitado = periodoSeleccionado?.codigo_plan === CODIGO_PLAN_PLANILLA;
     const especialFase = resumen?.fases.find(
@@ -350,7 +380,7 @@ useEffect(() => {
       setGrados(gradosData);
 
       const activo = periodosData.find((periodo) => periodo.activo === 1);
-      setPeriodoId((activo ?? periodosData[0])?.id ?? "");
+      setPeriodoBase((activo ?? periodosData[0])?.id ?? "");
     } catch (err) {
       // Cambio: muestra errores de periodo/auth sin romper el modulo.
       setError(err instanceof Error ? err.message : "ERROR_CARGA_BASE");
@@ -397,10 +427,15 @@ useEffect(() => {
   }
 
   async function cargarResumen(idPeriodo: number) {
+    const solicitud = ++solicitudResumen.current;
     try {
-      setResumen(await obtenerResumenPeriodo(idPeriodo));
+      const datos = await obtenerResumenPeriodo(idPeriodo);
+      if (solicitud === solicitudResumen.current) setResumen(datos);
+      return datos;
     } catch (err) {
-      setError(err instanceof Error ? err.message : "ERROR_RESUMEN");
+      if (solicitud === solicitudResumen.current) {
+        setError(err instanceof Error ? err.message : "ERROR_RESUMEN");
+      }
     }
   }
 
@@ -415,8 +450,8 @@ useEffect(() => {
       if (mode === "pendiente") {
         await cerrarFasePendiente(Number(periodoId), fasePendiente);
       }
-      await cargarResumen(Number(periodoId));
-      setMensaje("Periodo cerrado correctamente.");
+      const resultado = await cargarResumen(Number(periodoId));
+      setMensaje(resultado?.cerrado ? "Período cerrado correctamente." : "Fase cerrada correctamente.");
       await cargarBase();
       await cargarTrabajo();
     } catch (err) {
@@ -470,14 +505,10 @@ async function guardarNota(
     return false;
   }
 
-  const texto = value.trim().toUpperCase();
-  const nota: number | "IN" = texto === "IN" ? "IN" : Number(texto);
-
-  if (
-    nota !== "IN" &&
-    (!Number.isFinite(nota) || nota < 0 || nota > 20)
-  ) {
-    setErrorNota("Valor inválido. Debe ser un número entre 0 y 20, o IN");
+  const literal = esOrientacion(materia.asignatura);
+  const nota = leerNota(value, literal);
+  if (nota === null) {
+    setErrorNota(literal ? "Registra A, B, C, D, E o IN." : "Registra una nota de 0 a 20 o IN.");
     return false;
   }
 
@@ -555,6 +586,7 @@ async function guardarNota(
   }
   return (
     <Box>
+      {renderEncabezado?.(contexto)}
       {mode !== "finalizacion" ? renderGradoCards() : null}
 
       <Stack
@@ -595,7 +627,7 @@ async function guardarNota(
                   : "Cerrado"
               }
             />
-            {resumen?.cerrado ? <Chip size="small" label="Historico" /> : null}
+            {periodoSeleccionado?.cerrado ? <Chip size="small" label="Histórico" /> : null}
             {revisionEspecialAbierta ? (
               <Chip size="small" color="warning" label="Revisión especial" />
             ) : null}
@@ -612,7 +644,11 @@ async function guardarNota(
             <Select
               label="Periodo"
               value={periodoId}
-              onChange={(event) => setPeriodoId(Number(event.target.value))}
+              onChange={(event) => {
+                const id = Number(event.target.value);
+                setPeriodoBase(id);
+                onCambiarPeriodo?.(id);
+              }}
             >
               {periodos.map((periodo) => (
                 <MenuItem key={periodo.id} value={periodo.id}>
@@ -656,7 +692,7 @@ async function guardarNota(
             <InputLabel>Grado</InputLabel>
             <Select
               label="Grado"
-              value={gradoId}
+              value={gradosDisponibles.some((grado) => grado.id === gradoId) ? gradoId : ""}
               onChange={(event) => setGradoId(Number(event.target.value))}
             >
               {gradosDisponibles.map((grado) => (
@@ -798,7 +834,7 @@ async function guardarNota(
         </Typography>
       ) : null}
 
-      {children}
+      {children?.(contexto)}
 
       {/* Cambio: buscador + filtro rápido */}
       <Stack
@@ -887,7 +923,7 @@ async function guardarNota(
                       {estudiante.apellido} {estudiante.nombre}
                     </Typography>
                     <Typography variant="caption" color="text.secondary">
-                      C.I. {estudiante.cedula}
+                      {formatearDocumento(estudiante.cedula)}
                     </Typography>
                   </Box>
                 </Stack>
@@ -1016,9 +1052,11 @@ async function guardarNota(
         }}
       >
         {estudiante.materias.map((materia) => {
+          const literal = esOrientacion(materia.asignatura);
+          const calificacion = literal ? literalDeNota(materia.nota_obtenida) : notaLapso(materia.nota_obtenida);
           const notaGuardada = materia.inasistente
             ? "IN"
-            : String(materia.nota_obtenida ?? "");
+            : String(calificacion ?? "");
           const colorBorde = materia.aprobada
             ? "success.main"
             : materiaSinNota(materia)
@@ -1056,7 +1094,7 @@ async function guardarNota(
               </Typography>
               <TextField
                 size="small"
-                placeholder="Nota"
+                placeholder={literal ? "Letra o IN" : "Nota o IN"}
                 value={notas[materia.id] ?? notaGuardada}
                 disabled={bloqueada}
                 onChange={(event) =>

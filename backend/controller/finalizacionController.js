@@ -1,4 +1,5 @@
 import { FinalizacionModel } from "../models/finalizacionModel.js";
+import { TelegramService } from "../services/telegramService.js";
 import { jsonResponse } from "../lib/jsonResponse.js";
 
 const ERRORES_400 = ["PERIODO_NO_VALIDO", "FASE_FINALIZACION_NO_ABIERTA"];
@@ -47,9 +48,8 @@ export class FinalizacionController {
   static cerrarFinalizacion(req, res) {
     try {
       // Cambio: este cierre genera estados y abre revision.
-      const data = FinalizacionModel.cerrarFinalizacion(
-        Number(req.params.id_periodo),
-      );
+      const id = Number(req.params.id_periodo);
+      const data = TelegramService.conAvisosDeFase(id, () => FinalizacionModel.cerrarFinalizacion(id));
       return res.json(jsonResponse(200, data));
     } catch (error) {
       return FinalizacionController._error(res, error);

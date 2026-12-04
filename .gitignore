@@ -8,6 +8,8 @@ node_modules/
 # Cambio: la base SQLite local puede contener datos reales o de prueba.
 backend/db/*.db
 backend/db/*.db-*
+backend/db/*.enc.*.tmp
+universidad-clave-db*.key
 
 # Cambio: salidas generadas y cache de frontend/backend.
 dist/

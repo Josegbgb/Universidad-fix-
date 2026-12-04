@@ -1,4 +1,14 @@
 import { all, get } from "../src/db.js";
+import { materiasQueRepite } from "./cursadoModel.js";
+import { notaLapso } from "../../shared/calificaciones.mjs";
+
+function notasCursadas(sql, rel) {
+  const materias = materiasQueRepite(rel.id);
+  return all(sql, [rel.id, rel.id_periodo, rel.id_grado]).map(({ id_asignatura, ...fila }) => ({
+    ...fila,
+    nota: materias && !materias.has(id_asignatura) ? "NC" : notaLapso(fila.nota),
+  }));
+}
 
 export class EstudianteNotasModel {
   static getNotasByUserId({ userId }) {
@@ -22,9 +32,10 @@ export class EstudianteNotasModel {
 
     const sql = `
       SELECT 
+        a.id AS id_asignatura,
         a.nombre AS asignatura,
         l.numero AS lapso,
-        CASE WHEN n.inasistente = 1 THEN 'IN' ELSE COALESCE(n.nota, 0) END AS nota,
+        CASE WHEN n.inasistente = 1 THEN 'IN' ELSE n.nota END AS nota,
         g.anio,
         g.seccion
       FROM rel_grado_asignatura rga
@@ -41,7 +52,7 @@ export class EstudianteNotasModel {
       ORDER BY a.nombre, l.numero
     `;
     // Cambio: las notas del estudiante se leen solo del periodo activo.
-    return all(sql, [rel.id, rel.id_periodo, rel.id_grado]);
+    return notasCursadas(sql, rel);
   }
 
   // ✅ ACTUALIZADO: historial incluye nombre del periodo escolar
@@ -70,11 +81,12 @@ export class EstudianteNotasModel {
 
     const historial = relaciones.map((rel) => {
       // Cambio: cada historial consulta notas del periodo de su relacion.
-      const notas = all(
+      const notas = notasCursadas(
         `SELECT 
+           a.id AS id_asignatura,
            a.nombre AS asignatura,
            l.numero AS lapso,
-           CASE WHEN n.inasistente = 1 THEN 'IN' ELSE COALESCE(n.nota, 0) END AS nota
+           CASE WHEN n.inasistente = 1 THEN 'IN' ELSE n.nota END AS nota
          FROM rel_grado_asignatura rga
          INNER JOIN asignaturas a ON a.id = rga.id_asignatura
          CROSS JOIN lapsos l
@@ -85,7 +97,7 @@ export class EstudianteNotasModel {
            AND n.id_periodo = ?
          WHERE rga.id_grado = ?
          ORDER BY a.nombre, l.numero`,
-        [rel.id, rel.id_periodo, rel.id_grado],
+        rel,
       );
 
       return {
@@ -130,11 +142,12 @@ export class EstudianteNotasModel {
 
     const historial = relaciones.map((rel) => {
       // Cambio: cada historial consulta notas del periodo de su relacion.
-      const notas = all(
+      const notas = notasCursadas(
         `SELECT 
+           a.id AS id_asignatura,
            a.nombre AS asignatura,
            l.numero AS lapso,
-           CASE WHEN n.inasistente = 1 THEN 'IN' ELSE COALESCE(n.nota, 0) END AS nota
+           CASE WHEN n.inasistente = 1 THEN 'IN' ELSE n.nota END AS nota
          FROM rel_grado_asignatura rga
          INNER JOIN asignaturas a ON a.id = rga.id_asignatura
          CROSS JOIN lapsos l
@@ -144,7 +157,7 @@ export class EstudianteNotasModel {
            AND n.id_periodo = ?
          WHERE rga.id_grado = ?
          ORDER BY a.nombre, l.numero`,
-        [rel.id, rel.id_periodo, rel.id_grado],
+        rel,
       );
 
       return {

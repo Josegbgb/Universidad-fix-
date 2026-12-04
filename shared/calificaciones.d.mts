@@ -1,0 +1,13 @@
+export const LITERALES_OV: readonly ["A", "B", "C", "D", "E"];
+export type LiteralOV = typeof LITERALES_OV[number];
+export type NotaRegistrable = number | LiteralOV | "IN";
+export type NotaVisible = NotaRegistrable | "NC";
+export function esOrientacion(nombre: unknown): boolean;
+export function literalDeNota(nota: number): LiteralOV;
+export function literalDeNota<T extends NotaVisible | null>(nota: T): Exclude<T, number> | LiteralOV;
+export function leerNota(valor: unknown, literal: boolean, aceptarNumero?: boolean): NotaRegistrable | null;
+export function notaLapso<T extends NotaVisible | null | undefined | "">(nota: T): T;
+export function puntaje(nota: NotaVisible | null): number;
+export function definitiva(lapsos: readonly (NotaVisible | null | undefined | "")[], literal: boolean, usarTodosLosLapsos?: boolean): NotaVisible | null;
+export function notaAprobada(nota: NotaVisible | null): boolean;
+export function puntajeSql(columna: string): string;

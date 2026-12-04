@@ -1,3 +1,6 @@
+import type { Grados } from "@/interfaces/interface";
+import { fetchWithAuth } from "./apiClient";
+
 const api_url = "http://localhost:1234/grado";
 const api_url_rel_grado_asignatura =
   "http://localhost:1234/relacion_grado_asignatura";
@@ -11,6 +14,12 @@ const asignatura_url = "http://localhost:1234/asignaturas";
 export async function obtenerGrados() {
   const res = await fetch(api_url);
   return await res.json();
+}
+
+export async function obtenerGradosDelPeriodo(idPeriodo: number, signal: AbortSignal): Promise<Grados[]> {
+  const res = await fetchWithAuth(`${api_url}?id_periodo=${idPeriodo}`, { signal });
+  if (!res.ok) throw new Error("No se pudieron consultar los grados del período.");
+  return res.json();
 }
 
 export async function eliminarGrado(id: number) {

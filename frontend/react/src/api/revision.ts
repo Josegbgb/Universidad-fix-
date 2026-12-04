@@ -1,3 +1,4 @@
+import type { LiteralOV, NotaRegistrable } from "@calificaciones";
 import { fetchWithAuth } from "./apiClient";
 
 const API_URL = "http://localhost:1234/revision";
@@ -6,7 +7,7 @@ export type MateriaRevision = {
   id: number;
   id_asignatura: number;
   asignatura: string;
-  nota_obtenida: number | null;
+  nota_obtenida: number | LiteralOV | null;
   aprobada: number;
   aprobada_en_fase?: string | null;
   inasistente?: number;
@@ -29,7 +30,7 @@ export type RevisionEstudiante = {
   anio: number | null;
   seccion: string | null;
   asignatura: string;
-  nota_obtenida: number | null;
+  nota_obtenida: number | LiteralOV | null;
   aprobada: number;
   aprobada_en_fase?: string | null;
   inasistente?: number;
@@ -46,7 +47,7 @@ export async function obtenerEstudiantesRevision(idPeriodo: number) {
   return unwrap<EstudianteRevision[]>(res);
 }
 
-export async function registrarNotaRevision(idPendiente: number, nota: number | "IN") {
+export async function registrarNotaRevision(idPendiente: number, nota: NotaRegistrable) {
   // Cambio: registra nota sin mover estudiantes.
   const res = await fetchWithAuth(`${API_URL}/nota/${idPendiente}`, {
     method: "PATCH",
@@ -64,7 +65,7 @@ export async function obtenerEstudiantesRevisionProfesor(idPeriodo: number) {
 
 export async function registrarNotaRevisionProfesor(
   idPendiente: number,
-  nota: number | "IN",
+  nota: NotaRegistrable,
 ) {
   const res = await fetchWithAuth(`${API_URL}/profesor/nota/${idPendiente}`, {
     method: "PATCH",

@@ -1,8 +1,18 @@
 import { AñosEscolaresModel } from "../models/añosEscolaresModels.js";
+import { PeriodoModel } from "../models/periodoModel.js";
 import { validarGrado, validarGradoParcial } from "../schemas/añosSchemas.js";
 
 export class añosEscolaresController {
   static async getAll(req, res) {
+    if (req.query.id_periodo !== undefined) {
+      const idPeriodo = Number(req.query.id_periodo);
+      if (!Number.isSafeInteger(idPeriodo) || idPeriodo <= 0) {
+        return res.status(400).json({ error: "PERIODO_INVALIDO" });
+      }
+      const periodo = PeriodoModel.getById(idPeriodo);
+      if (!periodo) return res.status(404).json({ error: "PERIODO_NO_ENCONTRADO" });
+      if (periodo.cerrado) return res.json(AñosEscolaresModel.getHistoricos(idPeriodo));
+    }
     const { anio } = req.query;
     const { seccion } = req.query;
     const { incluirInactivos } = req.query;

@@ -77,6 +77,7 @@ CREATE TABLE IF NOT EXISTS estudiantes (
   fecha_nacimiento DATE,
   id_usuario INTEGER UNIQUE,
   egresado INTEGER DEFAULT 0,
+  cuenta_activa_antes_de_egresar INTEGER CHECK (cuenta_activa_antes_de_egresar IN (0, 1)),
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
   deleted_at DATETIME DEFAULT NULL,
   FOREIGN KEY (id_usuario) REFERENCES usuarios(id) -- ON DELETE SET NULL
@@ -248,9 +249,17 @@ CREATE TABLE IF NOT EXISTS rel_estudiante_grado (
   id_periodo INTEGER NOT NULL,
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
   deleted_at DATETIME DEFAULT NULL,
+  lapso_retiro INTEGER CHECK (lapso_retiro BETWEEN 1 AND 3),
   FOREIGN KEY (id_estudiante) REFERENCES estudiantes(id), --ON DELETE CASCADE,
   FOREIGN KEY (id_grado) REFERENCES grados(id), --ON DELETE CASCADE
   FOREIGN KEY (id_periodo) REFERENCES periodos_escolares(id)
+);
+
+CREATE TABLE IF NOT EXISTS orientador_grado_periodo (
+  id_grado INTEGER NOT NULL REFERENCES grados(id) ON DELETE CASCADE,
+  id_periodo INTEGER NOT NULL REFERENCES periodos_escolares(id) ON DELETE CASCADE,
+  id_profesor INTEGER NOT NULL REFERENCES profesores(id) ON DELETE CASCADE,
+  PRIMARY KEY (id_grado, id_periodo)
 );
 
 

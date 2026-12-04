@@ -5,11 +5,12 @@ import { SortableTable } from "./ui/Table";
 import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
 import Paper from "@mui/material/Paper";
+import { definitiva, esOrientacion, literalDeNota, puntaje, type NotaVisible } from "@calificaciones";
 
 type NotaRaw = {
   asignatura: string;
   lapso: number;
-  nota: number | "IN" | null;
+  nota: NotaVisible | null;
   anio: number;
   seccion: string;
 };
@@ -45,11 +46,10 @@ function HistorialAcademico() {
   // ==========================
   // FILAS CON ESTILO
   // ==========================
-  const getColor = (nota: number | "IN" | null) => {
-    if (nota === null) return "text.disabled";
-    if (nota === "IN") return "error.main";
-    if (nota >= 16) return "success.main";
-    if (nota >= 10) return "warning.main";
+  const getColor = (nota: NotaVisible | null) => {
+    if (nota === null || nota === "NC") return "text.disabled";
+    if (puntaje(nota) >= 16) return "success.main";
+    if (puntaje(nota) >= 10) return "warning.main";
     return "error.main";
   };
 
@@ -58,19 +58,8 @@ function HistorialAcademico() {
     const l2 = notas.find((n) => n.lapso === 2)?.nota ?? null;
     const l3 = notas.find((n) => n.lapso === 3)?.nota ?? null;
 
-    // IN cuenta como 0 en la definitiva
-    const notasValidas = [l1, l2, l3]
-      .filter((n): n is number | "IN" => n !== null)
-      .map((n) => (n === "IN" ? 0 : n));
-
-    const definitiva =
-      notasValidas.length > 0
-        ? (
-            notasValidas.reduce((a, b) => a + b, 0) / notasValidas.length
-          ).toFixed(2)
-        : "-";
-
-        const renderNota = (n: number | "IN" | null) => (
+    const literal = esOrientacion(asignatura);
+    const renderNota = (n: NotaVisible | null) => (
       <Box
         component="span"
         sx={{
@@ -78,7 +67,7 @@ function HistorialAcademico() {
           fontWeight: 600,
         }}
       >
-        {n ?? "-"}
+        {(literal ? literalDeNota(n) : n) ?? "-"}
       </Box>
     );
 
@@ -87,16 +76,7 @@ function HistorialAcademico() {
       lapso1: renderNota(l1),
       lapso2: renderNota(l2),
       lapso3: renderNota(l3),
-      definitiva:
-        definitiva !== "-" ? (
-          <span
-            style={{ color: getColor(Number(definitiva)), fontWeight: 700 }}
-          >
-            {definitiva}
-          </span>
-        ) : (
-          "-"
-        ),
+      definitiva: renderNota(definitiva([l1, l2, l3], literal)),
     };
   });
 

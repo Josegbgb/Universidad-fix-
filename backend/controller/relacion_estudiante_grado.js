@@ -7,6 +7,14 @@ import {
 
 export class RelacionEstudianteGradoController {
   static async getAll(req, res) {
+    if (req.query.id_grado !== undefined || req.query.id_periodo !== undefined) {
+      const idGrado = Number(req.query.id_grado);
+      const idPeriodo = Number(req.query.id_periodo);
+      if (![idGrado, idPeriodo].every((valor) => Number.isSafeInteger(valor) && valor > 0)) {
+        return res.status(400).json({ error: "GRADO_O_PERIODO_INVALIDO" });
+      }
+      return res.json(RelacionEstudianteGradoModel.getMatriculaPorGrado(idGrado, idPeriodo));
+    }
     const { anio } = req.query;
     const { seccion } = req.query;
     const filtrado = {};
@@ -44,9 +52,18 @@ export class RelacionEstudianteGradoController {
 
   static async deleteRelacion(req, res) {
     const { id_estudiante } = req.params;
-    console.log(id_estudiante, "ajsisajdisajd");
+    const lapso = req.query.lapso === undefined ? null : Number(req.query.lapso);
+    const id_grado = req.query.id_grado === undefined ? null : Number(req.query.id_grado);
+    const id_periodo = req.query.id_periodo === undefined ? null : Number(req.query.id_periodo);
+    if ((lapso !== null && ![1, 2, 3].includes(lapso)) ||
+        [id_grado, id_periodo].some((id) => id !== null && (!Number.isSafeInteger(id) || id < 1))) {
+      return res.status(400).json({ message: "Grado, período o lapso de retiro inválido." });
+    }
     const eliminarRelacion = await RelacionEstudianteGradoModel.deleteRelacion({
       id_estudiante: Number(id_estudiante),
+      id_grado,
+      id_periodo,
+      lapso,
     });
     if (!eliminarRelacion) {
       return res.status(404).json({ error: "id_estudiante incorrecta" });

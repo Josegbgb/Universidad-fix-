@@ -24,6 +24,20 @@ export class AñosEscolaresModel {
     }
   }
 
+  static getHistoricos(idPeriodo) {
+    // Los grados deshabilitados conservan su acceso cuando tuvieron matrícula en ese período.
+    return all(
+      `SELECT g.* FROM grados g
+       WHERE UPPER(TRIM(g.seccion)) <> 'U'
+         AND EXISTS (
+           SELECT 1 FROM rel_estudiante_grado reg
+           WHERE reg.id_grado = g.id AND reg.id_periodo = ?
+         )
+       ORDER BY g.anio, g.seccion`,
+      [idPeriodo],
+    );
+  }
+
   // Cambio: lista los grados deshabilitados (la U nunca se muestra aqui).
   static async getDisabled() {
     return all(

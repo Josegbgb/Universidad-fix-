@@ -2,6 +2,9 @@ import { PeriodoModel } from "../models/periodoModel.js";
 import { RevisionModel } from "../models/revisionModel.js";
 import { jsonResponse } from "../lib/jsonResponse.js";
 import { TelegramService } from "../services/telegramService.js";
+import { transaction } from "../src/db.js";
+import { FinalizacionController } from "./finalizacionController.js";
+import { PendienteController } from "./pendienteController.js";
 
 const ERRORES_400 = [
   "NOMBRE_PERIODO_INVALIDO",
@@ -16,7 +19,7 @@ const ERRORES_400 = [
   "FASE_REVISION_NO_ABIERTA",
   "REVISION_SE_ABRE_AUTOMATICAMENTE",
   "USA_CERRAR_REVISION_Y_NUEVO_PERIODO",
-  "DEBE_CERRAR_REVISION_PRIMERO",
+  "HAY_MATERIAS_PENDIENTES_POR_CERRAR",
   "HAY_NOTAS_REVISION_PENDIENTES",
   "PERIODO_SIGUIENTE_YA_EXISTE",
   "FORMATO_PERIODO_INVALIDO",
@@ -28,6 +31,8 @@ const ERRORES_400 = [
 ];
 
 const MENSAJES_ERROR = {
+  HAY_MATERIAS_PENDIENTES_POR_CERRAR:
+    "Cierra la fase vigente de Materias Pendientes antes de avanzar al siguiente año escolar.",
   NO_PERIODO_ACTIVO: "Debe crear o activar un periodo escolar antes de continuar.",
   PERIODO_NO_VALIDO:
     "El periodo escolar debe existir, estar activo y no estar cerrado.",
@@ -110,7 +115,7 @@ export class PeriodoController {
       }
 
       // Cambio: solo crea el periodo manual inicial.
-      const data = PeriodoModel.crear({ nombre, fecha_inicio, fecha_fin });
+      const data = TelegramService.conAvisosDeFase(null, () => PeriodoModel.crear({ nombre, fecha_inicio, fecha_fin }));
       return res.status(201).json(jsonResponse(201, data));
     } catch (error) {
       return PeriodoController._error(res, error);
@@ -120,7 +125,8 @@ export class PeriodoController {
   static activar(req, res) {
     try {
       // Cambio: habilita la activacion manual cuando la BD no tiene periodo activo.
-      const data = PeriodoModel.activar(Number(req.params.id));
+      const id = Number(req.params.id);
+      const data = TelegramService.conAvisosDeFase(id, () => PeriodoModel.activar(id));
       return res.json(jsonResponse(200, data));
     } catch (error) {
       return PeriodoController._error(res, error);
@@ -132,8 +138,10 @@ export class PeriodoController {
       const id_periodo = Number(req.params.id);
 
       // Cambio: primero evalua resultados y luego genera el nuevo periodo.
-      const revision = RevisionModel.evaluarResultadosRevision(id_periodo);
-      const periodo = PeriodoModel.cerrarRevisionYNuevoPeriodo(id_periodo);
+      const { revision, periodo } = TelegramService.conAvisosDeFase(id_periodo, () => transaction(() => ({
+        revision: RevisionModel.evaluarResultadosRevision(id_periodo),
+        periodo: PeriodoModel.cerrarRevisionYNuevoPeriodo(id_periodo),
+      })).immediate());
 
       // Cambio: notifica el resultado final luego de cerrar el periodo correctamente.
       PeriodoController._notificarResultadosFinales(periodo);
@@ -146,7 +154,8 @@ export class PeriodoController {
 
   static abrirRevisionEspecial(req, res) {
     try {
-      const data = PeriodoModel.abrirRevisionEspecial(Number(req.params.id));
+      const id = Number(req.params.id);
+      const data = TelegramService.conAvisosDeFase(id, () => PeriodoModel.abrirRevisionEspecial(id));
       return res.json(jsonResponse(200, data));
     } catch (error) {
       return PeriodoController._error(res, error);
@@ -156,7 +165,7 @@ export class PeriodoController {
   static abrirFase(req, res) {
     try {
       const { id, fase } = req.params;
-      const data = PeriodoModel.abrirFase(Number(id), fase);
+      const data = TelegramService.conAvisosDeFase(Number(id), () => PeriodoModel.abrirFase(Number(id), fase));
       return res.json(jsonResponse(200, data));
     } catch (error) {
       return PeriodoController._error(res, error);
@@ -166,7 +175,16 @@ export class PeriodoController {
   static cerrarFase(req, res) {
     try {
       const { id, fase } = req.params;
-      const data = PeriodoModel.cerrarFase(Number(id), fase);
+      // Las rutas anteriores también ejecutan el cierre académico completo.
+      if (fase === "finalizacion") {
+        req.params.id_periodo = id;
+        return FinalizacionController.cerrarFinalizacion(req, res);
+      }
+      if (fase.startsWith("pendiente_")) {
+        req.params.id_periodo = id;
+        return PendienteController.cerrarFasePendiente(req, res);
+      }
+      const data = TelegramService.conAvisosDeFase(Number(id), () => PeriodoModel.cerrarFase(Number(id), fase));
       return res.json(jsonResponse(200, data));
     } catch (error) {
       return PeriodoController._error(res, error);

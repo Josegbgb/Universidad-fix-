@@ -1,7 +1,7 @@
 import { all, get, run, transaction } from "../src/db.js";
 import { PeriodoModel } from "./periodoModel.js";
-
-const NOTA_MINIMA = 10;
+import { aplazadasEnJunio, hayPendientesPorCerrar, materiasQueRepite } from "./cursadoModel.js";
+import { notaAprobada, puntajeSql } from "../../shared/calificaciones.mjs";
 
 export class FinalizacionModel {
   static evaluarEstudiante(id_estudiante, id_periodo) {
@@ -19,10 +19,11 @@ export class FinalizacionModel {
     if (!rel) return { puede: false, razon: "SIN_GRADO_EN_PERIODO" };
 
     // Cambio: la definitiva se calcula en el periodo escolar evaluado.
+    const materiasRepitencia = materiasQueRepite(rel.id);
     const asignaturas = all(
       `SELECT a.id AS id_asignatura,
              a.nombre,
-             AVG(COALESCE(n.nota, 0)) AS definitiva,
+             ROUND(AVG(${puntajeSql("n.nota")})) AS definitiva,
              COUNT(l.id) AS total_lapsos,
              SUM(CASE WHEN n.nota IS NOT NULL THEN 1 ELSE 0 END) AS lapsos_con_nota
       FROM rel_grado_asignatura rga
@@ -35,13 +36,14 @@ export class FinalizacionModel {
       WHERE rga.id_grado = ? AND rga.deleted_at IS NULL
       GROUP BY a.id`,
       [rel.id, id_periodo, rel.id_grado],
-    );
+    ).filter((materia) => !materiasRepitencia || materiasRepitencia.has(materia.id_asignatura));
 
     const reprobadas = asignaturas.filter(
       (asignatura) =>
         asignatura.lapsos_con_nota === 0 ||
-        asignatura.definitiva < NOTA_MINIMA,
+        !notaAprobada(asignatura.definitiva),
     );
+    const reprobadoJunio = aplazadasEnJunio(id_estudiante, id_periodo).length > 0;
 
     return {
       id_estudiante,
@@ -53,7 +55,8 @@ export class FinalizacionModel {
       asignaturas,
       reprobadas,
       cantidadReprobadas: reprobadas.length,
-      aprobado: reprobadas.length === 0,
+      aprobado: reprobadas.length === 0 && !reprobadoJunio,
+      reprobadoJunio,
     };
   }
 
@@ -86,6 +89,7 @@ export class FinalizacionModel {
 
     const aprobados = [];
     const paraRevision = [];
+    const reprobadosJunio = [];
     const errores = [];
 
     // Cambio: el preview es solo lectura y reutiliza la evaluacion individual.
@@ -102,7 +106,9 @@ export class FinalizacionModel {
           reprobadas: evaluacion.reprobadas.map((materia) => materia.nombre),
         };
 
-        if (evaluacion.aprobado) {
+        if (evaluacion.reprobadoJunio) {
+          reprobadosJunio.push(item);
+        } else if (evaluacion.aprobado) {
           aprobados.push(item);
         } else {
           paraRevision.push(item);
@@ -117,7 +123,7 @@ export class FinalizacionModel {
       total: estudiantes.length,
       aprobados: aprobados.length,
       paraRevision: paraRevision.length,
-      detalle: { aprobados, paraRevision, errores },
+      detalle: { aprobados, paraRevision, reprobadosJunio, errores },
     };
   }
 
@@ -152,6 +158,7 @@ export class FinalizacionModel {
       aprobados: [],
       paraRevision: [],
       egresados: [],
+      reprobadosJunio: [],
       errores: [],
     };
 
@@ -161,7 +168,10 @@ export class FinalizacionModel {
         try {
           const evaluacion = this.evaluarEstudiante(estudiante.id, id_periodo);
 
-          if (evaluacion.aprobado) {
+          if (evaluacion.reprobadoJunio) {
+            this._registrarEstado(estudiante.id, evaluacion.id_grado, id_periodo, "reprobado");
+            resultados.reprobadosJunio.push({ id_estudiante: estudiante.id });
+          } else if (evaluacion.aprobado) {
             this._registrarEstado(
               estudiante.id,
               evaluacion.id_grado,
@@ -170,15 +180,7 @@ export class FinalizacionModel {
             );
 
             if (evaluacion.anio === 5) {
-              run(`UPDATE estudiantes SET egresado = 1 WHERE id = ?`, [
-                estudiante.id,
-              ]);
-              run(
-                `UPDATE rel_estudiante_grado
-                 SET activo = 0, deleted_at = CURRENT_TIMESTAMP
-                 WHERE id = ?`,
-                [evaluacion.id_rel],
-              );
+              // El egreso se confirma al avanzar; junio todavía puede cambiar el resultado.
               resultados.egresados.push({ id_estudiante: estudiante.id });
             } else {
               resultados.aprobados.push({ id_estudiante: estudiante.id });
@@ -235,14 +237,13 @@ export class FinalizacionModel {
           [id_periodo],
         );
       }
+      // Si hay una fase pendiente vigente, se espera su resultado antes de matricular.
+      if (resultados.paraRevision.length === 0 && !hayPendientesPorCerrar(id_periodo)) {
+        resultados.avance = PeriodoModel.avanzarSiguientePeriodo(id_periodo);
+      }
     });
 
-    procesarCierre();
-
-    // Cambio: si nadie necesita revision, se avanza directo al siguiente periodo.
-    if (resultados.paraRevision.length === 0) {
-      resultados.avance = PeriodoModel.avanzarSiguientePeriodo(id_periodo);
-    }
+    procesarCierre.immediate();
 
     return resultados;
   }
@@ -260,6 +261,13 @@ export class FinalizacionModel {
          g.seccion,
          reg.id AS id_rel_estudiante_grado,
          CASE
+           WHEN ep.estado = 'reprobado' AND EXISTS (
+             SELECT 1 FROM estudiante_asignatura_pendiente p
+             JOIN fases_periodo f ON f.id_periodo = p.id_periodo AND f.fase = p.fase
+             WHERE p.id_estudiante = e.id AND p.id_periodo = reg.id_periodo
+               AND p.fase = 'pendiente_jun' AND p.aprobada = 0
+               AND f.abierta = 0 AND f.cerrada_at IS NOT NULL
+           ) THEN 'Reprobado por materia pendiente'
            WHEN EXISTS (
              SELECT 1 FROM estudiante_asignatura_pendiente eap
              WHERE eap.id_estudiante = e.id
@@ -289,7 +297,7 @@ export class FinalizacionModel {
          (id_estudiante, id_grado, id_periodo, estado)
        VALUES (?, ?, ?, ?)
        ON CONFLICT(id_estudiante, id_periodo)
-       DO UPDATE SET estado = excluded.estado`,
+       DO UPDATE SET estado = excluded.estado, id_grado = excluded.id_grado`,
       [id_estudiante, id_grado, id_periodo, estado],
     );
   }

@@ -16,6 +16,10 @@ import {
 } from "react-router-dom";
 import SupervisorAccountIcon from "@mui/icons-material/SupervisorAccount";
 import Reportes from "./Reportes";
+import InsightsIcon from "@mui/icons-material/Insights";
+import TelegramIcon from "@mui/icons-material/Telegram";
+import EstadisticasAcademicas from "./EstadisticasAcademicas";
+import Comunicacion from "./Comunicacion";
 import { useColorScheme } from "@mui/material/styles";
 import AssignmentIcon from "@mui/icons-material/Assignment";
 import AutoStoriesIcon from "@mui/icons-material/AutoStories";
@@ -70,6 +74,17 @@ function UserNameOverlay({ userName }: { userName: string }) {
 }
 
 const AdminNavigation: Navigation = [
+  // Entrada al nuevo inicio del panel administrativo.
+  {
+    segment: "admin/dashboard/estadisticas",
+    title: "Estadísticas",
+    icon: <InsightsIcon />,
+  },
+  {
+    segment: "admin/dashboard/comunicacion",
+    title: "Comunicación",
+    icon: <TelegramIcon />,
+  },
   {
     // Estas rutas deben coincidir con los <Route path="...">
     segment: "admin/dashboard/grados",
@@ -227,11 +242,13 @@ function DemoPageContent() {
     location.pathname === "/admin/dashboard" ||
     location.pathname === "/admin/dashboard/"
   ) {
-    return <Navigate to="/admin/dashboard/grados" replace />;
+    return <Navigate to="/admin/dashboard/estadisticas" replace />;
   }
   return (
     <Box sx={{ p: 3 }}>
       <Routes>
+        <Route path="estadisticas" element={<EstadisticasAcademicas />} />
+        <Route path="comunicacion" element={<Comunicacion />} />
         <Route
           path="grados/*"
           element={<ListasManejador mode={<GradosList />} />}
@@ -418,7 +435,7 @@ export default function DashboardLayoutBranding() {
           />
         ),
         title: "GRAN MARISCAL ANTONIO JOSE DE SUCRE",
-        homeUrl: "/admin/dashboard/grados",
+        homeUrl: "/admin/dashboard/estadisticas",
       }}
       session={{
         user: {

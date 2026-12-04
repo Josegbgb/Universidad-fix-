@@ -1,3 +1,4 @@
+import type { LiteralOV, NotaRegistrable } from "@calificaciones";
 import { fetchWithAuth } from "./apiClient";
 import type { PlanillaFasePendiente } from "./planilla";
 
@@ -7,7 +8,7 @@ export type MateriaPendiente = {
   id: number;
   id_asignatura: number;
   asignatura: string;
-  nota_obtenida: number | null;
+  nota_obtenida: number | LiteralOV | null;
   aprobada: number;
   aprobada_en_fase?: string | null;
   inasistente?: number;
@@ -31,7 +32,7 @@ export type PendienteEstudiante = {
   seccion: string | null;
   fase: PlanillaFasePendiente;
   asignatura: string;
-  nota_obtenida: number | null;
+  nota_obtenida: number | LiteralOV | null;
   aprobada: number;
   aprobada_en_fase?: string | null;
   inasistente?: number;
@@ -53,7 +54,7 @@ export async function obtenerEstudiantesPendientes(
 
 export async function registrarNotaPendiente(
   idPendiente: number,
-  nota: number | "IN",
+  nota: NotaRegistrable,
   fase: PlanillaFasePendiente,
 ) {
   // Cambio: registra notas por momento de materia pendiente.
@@ -88,7 +89,7 @@ export async function obtenerEstudiantesPendientesProfesor(
 
 export async function registrarNotaPendienteProfesor(
   idPendiente: number,
-  nota: number | "IN",
+  nota: NotaRegistrable,
   fase: PlanillaFasePendiente,
 ) {
   const res = await fetchWithAuth(`${API_URL}/profesor/nota/${idPendiente}`, {

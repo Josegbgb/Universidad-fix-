@@ -1,6 +1,7 @@
 import { all, get, run, transaction } from "../src/db.js";
+import { esOrientacion, leerNota, notaAprobada } from "../../shared/calificaciones.mjs";
+import { hayPendientesPorCerrar, hayRevisionSinNota } from "./cursadoModel.js";
 
-const NOTA_MINIMA = 10;
 const MAX_PENDIENTES_PARA_AVANZAR = 2;
 
 export class RevisionModel {
@@ -107,6 +108,7 @@ export class RevisionModel {
          gu.seccion,
          a.nombre AS asignatura,
          eap.nota_obtenida,
+         eap.inasistente,
          eap.aprobada,
          eap.aprobada_en_fase
        FROM estudiante_asignatura_pendiente eap
@@ -122,26 +124,19 @@ export class RevisionModel {
   }
 
   static registrarNotaRevision({ id_pendiente, nota }) {
-    // Cambio: "IN" (inasistente) se guarda como nota 0 con inasistente = 1.
-    const esIN = typeof nota === "string" && nota.trim().toUpperCase() === "IN";
-    if (!esIN && (nota === null || nota === undefined || Number.isNaN(Number(nota)))) {
-      throw new Error("NOTA_REQUERIDA");
-    }
-    const valor = esIN ? null : Number(nota);
-
     const pendiente = get(
-      `SELECT * FROM estudiante_asignatura_pendiente
-       WHERE id = ? AND fase = 'revision'`,
+      `SELECT eap.*, a.nombre AS asignatura FROM estudiante_asignatura_pendiente eap
+       JOIN asignaturas a ON a.id = eap.id_asignatura
+       WHERE eap.id = ? AND eap.fase = 'revision'`,
       [id_pendiente],
     );
     if (!pendiente) throw new Error("PENDIENTE_NO_ENCONTRADO");
 
     // Cambio: la nota se puede registrar en la revision normal o en la especial.
     const faseAbierta = get(
-      `SELECT fase FROM fases_periodo
-       WHERE id_periodo = ?
-         AND fase IN ('revision', 'revision_especial')
-         AND abierta = 1`,
+      `SELECT f.fase FROM fases_periodo f JOIN periodos_escolares p ON p.id = f.id_periodo
+       WHERE f.id_periodo = ? AND p.cerrado = 0
+         AND f.fase IN ('revision', 'revision_especial') AND f.abierta = 1`,
       [pendiente.id_periodo],
     );
     if (!faseAbierta) throw new Error("FASE_REVISION_CERRADA");
@@ -150,7 +145,10 @@ export class RevisionModel {
     // En la especial solo se editan las materias que siguen sin aprobar.
     if (esEspecial && pendiente.aprobada) throw new Error("MATERIA_YA_APROBADA");
 
-    const aprobada = esIN ? 0 : valor >= NOTA_MINIMA ? 1 : 0;
+    const valor = leerNota(nota, esOrientacion(pendiente.asignatura));
+    if (valor === null) throw new Error("NOTA_REQUERIDA");
+    const esIN = valor === "IN";
+    const aprobada = Number(notaAprobada(valor));
     const aprobadaEnFase = aprobada
       ? esEspecial
         ? "revision_especial"
@@ -173,7 +171,7 @@ export class RevisionModel {
            aprobada = ?,
            aprobada_en_fase = ?
        WHERE id = ?`,
-      [esEspecial ? 1 : 0, valor, esIN ? 1 : 0, aprobada, aprobadaEnFase, id_pendiente],
+      [esEspecial ? 1 : 0, esIN ? null : valor, esIN ? 1 : 0, aprobada, aprobadaEnFase, id_pendiente],
     );
 
     return { registrado: true, aprobada: aprobada === 1 };
@@ -203,15 +201,8 @@ export class RevisionModel {
     );
     if (!fase) throw new Error("FASE_REVISION_NO_ABIERTA");
 
-    const sinNota = get(
-      `SELECT COUNT(*) AS total
-       FROM estudiante_asignatura_pendiente
-       WHERE id_periodo = ?
-         AND fase = 'revision'
-         AND nota_obtenida IS NULL AND inasistente = 0`,
-      [id_periodo],
-    );
-    if (sinNota.total > 0) {
+    if (hayPendientesPorCerrar(id_periodo)) throw new Error("HAY_MATERIAS_PENDIENTES_POR_CERRAR");
+    if (hayRevisionSinNota(id_periodo)) {
       throw new Error("HAY_NOTAS_REVISION_PENDIENTES");
     }
 

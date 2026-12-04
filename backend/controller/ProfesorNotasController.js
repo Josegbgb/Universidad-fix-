@@ -1,4 +1,5 @@
 import { ProfesorNotaModel } from "../models/ProfesorNotasModel.js";
+import { BoletinModel } from "../models/boletinModel.js";
 import { TelegramService } from "../services/telegramService.js";
 
 export class ProfesorDashboardController {
@@ -97,6 +98,10 @@ export class ProfesorDashboardController {
 
       res.json({ ok: true });
     } catch (e) {
+      if (["PERIODO_CERRADO", "ASIGNATURA_NO_CURSADA", "MATRICULA_RETIRADA"].includes(e.message)) {
+        return res.status(409).json({ error: e.message });
+      }
+      if (e.message === "NOTA_INVALIDA") return res.status(400).json({ error: e.message });
       console.error(e);
       if (e.message === "REL_ESTUDIANTE_GRADO_NO_ENCONTRADA") {
         return res.status(400).json({ error: e.message });
@@ -158,6 +163,74 @@ export class ProfesorDashboardController {
         return res.status(400).json({ error: e.message });
       }
       res.status(500).json({ error: "Error al obtener notas del grado" });
+    }
+  }
+
+  static getSabanaByGrado(req, res) {
+    // El grado identifica el año y la sección. El período delimita la matrícula y sus notas.
+    const grado = Number(req.params.id_grado);
+    const periodo = Number(req.query.id_periodo);
+    if (![grado, periodo].every((id) => Number.isSafeInteger(id) && id > 0)) {
+      return res.status(400).json({ error: "Grado o período inválido" });
+    }
+
+    try {
+      const sabana = ProfesorNotaModel.getSabanaByGrado(grado, periodo);
+      if (!sabana) return res.status(404).json({ error: "PERIODO_NO_ENCONTRADO" });
+      return res.json(sabana);
+    } catch (error) {
+      console.error(error);
+      return res.status(500).json({ error: "Error al obtener la sábana del grado" });
+    }
+  }
+
+  static getBoletines(req, res) {
+    const grado = Number(req.params.id_grado);
+    const periodo = Number(req.query.id_periodo);
+    const estudiante = req.query.id_estudiante === undefined ? null : Number(req.query.id_estudiante);
+    const ids = estudiante === null ? [grado, periodo] : [grado, periodo, estudiante];
+    if (!ids.every((id) => Number.isSafeInteger(id) && id > 0)) {
+      return res.status(400).json({ error: "Grado, período o estudiante inválido." });
+    }
+    const resultado = BoletinModel.porSeccion(grado, periodo, estudiante);
+    switch (resultado.error) {
+      case "PERIODO_SOLO_LECTURA":
+      case "SECCION_DESHABILITADA":
+        return res.status(409).json({ error: "Los boletines se generan en una sección habilitada del período abierto." });
+      case "ESTUDIANTE_NO_MATRICULADO":
+        return res.status(404).json({ error: "El estudiante ya no está matriculado en esta sección." });
+      case "PERIODO_NO_ENCONTRADO":
+      case "GRADO_NO_ENCONTRADO":
+        return res.status(404).json({ error: "No se encontró el grado o período escolar." });
+      default:
+        return res.set("Cache-Control", "no-store").json(resultado);
+    }
+  }
+
+  static getOrientador(req, res) {
+    const grado = Number(req.params.id_grado);
+    const periodo = Number(req.query.id_periodo);
+    if (![grado, periodo].every((id) => Number.isSafeInteger(id) && id > 0)) {
+      return res.status(400).json({ error: "Grado o período inválido." });
+    }
+    return res.json({ orientador: ProfesorNotaModel.getOrientador(grado, periodo) });
+  }
+
+  static asignarOrientador(req, res) {
+    const grado = Number(req.params.id_grado);
+    const periodo = Number(req.query.id_periodo);
+    const profesor = req.body?.id_profesor;
+    if (![grado, periodo, profesor].every((id) => Number.isSafeInteger(id) && id > 0)) {
+      return res.status(400).json({ error: "Datos de la asignación inválidos." });
+    }
+    try {
+      return res.json({ ok: true, orientador: ProfesorNotaModel.asignarOrientador(grado, periodo, profesor) });
+    } catch (error) {
+      if (error.message === "PERIODO_CERRADO") return res.status(409).json({ error: "El período es de solo lectura." });
+      if (error.message === "PROFESOR_NO_ENCONTRADO" || error.message === "GRADO_NO_ENCONTRADO") {
+        return res.status(404).json({ error: "El profesor o el grado ya no está disponible." });
+      }
+      return res.status(500).json({ error: "No se pudo guardar el orientador." });
     }
   }
 

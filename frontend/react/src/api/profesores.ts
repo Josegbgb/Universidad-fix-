@@ -1,10 +1,11 @@
 import type { Profesores } from "@/interfaces/interface";
+import { fetchWithAuth } from "./apiClient";
 
 const api_url = "http://localhost:1234/profesores";
 
 export async function obtenerProfesores() {
   try {
-    const res = await fetch(api_url);
+    const res = await fetchWithAuth(api_url);
     return await res.json();
   } catch (error) {
     console.log(error);

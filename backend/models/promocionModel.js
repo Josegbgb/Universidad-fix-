@@ -1,4 +1,6 @@
 import { all, get, run } from "../src/db.js";
+import { aplazadasEnJunio, materiasQueRepite } from "./cursadoModel.js";
+import { puntajeSql } from "../../shared/calificaciones.mjs";
 
 export class PromocionModel {
   static evaluarEstudiante(id_estudiante) {
@@ -17,11 +19,12 @@ export class PromocionModel {
     if (!rel) return { puede: false, razon: "Sin grado activo" };
 
     // Cambio: evaluacion legacy filtra notas por el periodo activo.
+    const materiasRepitencia = materiasQueRepite(rel.id);
     const asignaturas = all(
       `SELECT
          a.id AS id_asignatura,
          a.nombre,
-         AVG(COALESCE(n.nota, 0)) AS definitiva,
+         ROUND(AVG(${puntajeSql("n.nota")})) AS definitiva,
          COUNT(l.id) AS total_lapsos,
          SUM(CASE WHEN n.nota IS NOT NULL THEN 1 ELSE 0 END) AS lapsos_con_nota
        FROM rel_grado_asignatura rga
@@ -31,10 +34,10 @@ export class PromocionModel {
          AND n.id_rel_estudiante_grado = ?
          AND n.id_lapso = l.id
          AND n.id_periodo = ?
-       WHERE rga.id_grado = ?
+       WHERE rga.id_grado = ? AND rga.deleted_at IS NULL
        GROUP BY a.id`,
       [rel.id, periodo.id, rel.id_grado],
-    );
+    ).filter((materia) => !materiasRepitencia || materiasRepitencia.has(materia.id_asignatura));
 
     const reprobadas = asignaturas.filter((asignatura) => {
       const sinNotas = asignatura.lapsos_con_nota === 0;
@@ -62,6 +65,9 @@ export class PromocionModel {
 
   static promoverEstudiante(id_estudiante) {
     const periodo = this._getPeriodoActivo();
+    if (aplazadasEnJunio(id_estudiante, periodo.id).length) {
+      throw new Error("REPITENCIA_DE_JUNIO");
+    }
     const evaluacion = this.evaluarEstudiante(id_estudiante);
     const { asignaturas } = evaluacion;
 

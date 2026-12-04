@@ -1,4 +1,5 @@
 import { all, get, run } from "../src/db.js";
+import { documentoParaGuardar } from "../../shared/documentos.mjs";
 
 export class EstudiantesModel {
   //Obtener todos y por año
@@ -115,7 +116,8 @@ export class EstudiantesModel {
   //Obtener por cedula
 
   static async GetByCedula({ cedula }) {
-    return get("select * FROM estudiantes WHERE cedula= ?", [cedula]);
+    const documento = documentoParaGuardar(cedula);
+    return documento === null ? null : get("SELECT * FROM estudiantes WHERE cedula = ?", [documento]);
   }
 
   static async getById({ id_estudiante }) {

@@ -1,3 +1,4 @@
+import { CODIGO_PLANTEL, NOMBRE_PLANTEL } from "./datosInstitucion";
 import type {
   AreaCodigo,
   PlanillaEstudiante,
@@ -13,24 +14,26 @@ import {
 // Cambio: Vite devuelve el contenido real con ?raw (fetch devolvía un módulo JS).
 import templatePeriodsHtml from "../../templatePeriods.html?raw";
 import templateStyleCss from "../../TemplateStyle.css?raw";
+import { LITERALES_OV } from "@calificaciones";
+import { formatearDocumento } from "@documentos";
 
 const AREAS: Array<{ codigo: AreaCodigo; nombre: string }> = [
   { codigo: "LL", nombre: "Lengua y Literatura" },
   { codigo: "ID", nombre: "Idiomas" },
-  { codigo: "MA", nombre: "Matematica" },
-  { codigo: "EF", nombre: "Educacion Fisica" },
-  { codigo: "BAT", nombre: "Biologia, Ambiente y Tecnologia" },
-  { codigo: "FI", nombre: "Fisica" },
-  { codigo: "QU", nombre: "Quimica" },
-  { codigo: "GHSN", nombre: "Geografia, Historia y Soberania Nacional" },
-  { codigo: "ITP", nombre: "Innovacion Tecnologica y Productiva" },
-  { codigo: "OV", nombre: "Orientacion Vocacional" },
+  { codigo: "MA", nombre: "Matemática" },
+  { codigo: "EF", nombre: "Educación Física" },
+  { codigo: "BAT", nombre: "Biología, Ambiente y Tecnología" },
+  { codigo: "FI", nombre: "Física" },
+  { codigo: "QU", nombre: "Química" },
+  { codigo: "GHSN", nombre: "Geografía, Historia y Soberanía Nacional" },
+  { codigo: "ITP", nombre: "Innovación Tecnológica y Productiva" },
+  { codigo: "OV", nombre: "Orientación Vocacional" },
 ];
 
 const DEFAULT_ROWS_PER_PAGE = 35;
-// Cambio: logo del Ministerio en el encabezado de la planilla.
-const DEFAULT_LOGO_URL = "/public/MinisterioDelPoderPopular.png";
-const EMPTY_STUDENT_CELL = "***";
+const DEFAULT_LOGO_URL = `${import.meta.env.BASE_URL}MinisterioDelPoderPopular.png`;
+const CELDA_ESTUDIANTE_VACIA = "***";
+const CODIGOS_AREA = new Set(["IN", "NC", "I"]);
 
 
 export type InstitucionPlanilla = {
@@ -82,8 +85,8 @@ type ExportTarget = {
 };
 
 const DEFAULT_INSTITUCION: InstitucionPlanilla = {
-  codigo: "OD02012303",
-  denominacion: "LICEO NACIONAL BOLIVARIANO GRAN MARISCAL ANTONIO JOSE DE SUCRE",
+  codigo: CODIGO_PLANTEL,
+  denominacion: NOMBRE_PLANTEL,
   direccion: "URB. BRISAS DEL LAGO ENTRE AV 1 Y 2 ENTRE CALLE 7 Y 8",
   telefono: "",
   municipio: "CABIMAS",
@@ -91,7 +94,7 @@ const DEFAULT_INSTITUCION: InstitucionPlanilla = {
   cdcee: "ZULIA",
   director: "RODRIGUEZ LOPEZ JHOANNA ISKELL",
   directorCedula: "V 12.714.129",
-  planEstudio: "CIENCIA Y TECNOLOGIA",
+  planEstudio: "CIENCIA Y TECNOLOGÍA",
   codigoPlan: "31060",
 };
 
@@ -99,13 +102,10 @@ export async function buildPeriodReportHtml(
   reporte: PlanillaReporte | PlanillaReporte[],
   options: PeriodReportOptions = {},
 ) {
-  const template = templatePeriodsHtml;
-  const css = templateStyleCss;
-
-  const fixedTemplate = normalizarMojibake(template);
   const parser = new DOMParser();
-  const rowsPerPage = options.filasPorPagina ?? DEFAULT_ROWS_PER_PAGE;
-  // Cambio: genera las hojas de cada reporte (grado) una detrás de otra.
+  const filasSolicitadas = Math.floor(options.filasPorPagina ?? DEFAULT_ROWS_PER_PAGE);
+  // Cada sección aporta una hoja Legal por cada bloque de hasta 35 estudiantes.
+  const rowsPerPage = filasSolicitadas > 0 ? Math.min(filasSolicitadas, DEFAULT_ROWS_PER_PAGE) : DEFAULT_ROWS_PER_PAGE;
   const reportes = Array.isArray(reporte) ? reporte : [reporte];
 
   const sheets = reportes.flatMap((rep) => {
@@ -113,19 +113,19 @@ export async function buildPeriodReportHtml(
     const paginas = chunks.length > 0 ? chunks : [[]];
 
     return paginas.map((estudiantes, index) => {
-      const doc = parser.parseFromString(fixedTemplate, "text/html");
+      const doc = parser.parseFromString(templatePeriodsHtml, "text/html");
       rellenarPlantilla(doc, rep, estudiantes, index, rowsPerPage, options);
       const sheet = doc.querySelector(".sheet");
       return sheet?.outerHTML ?? "";
     });
   });
 
-  const shell = parser.parseFromString(fixedTemplate, "text/html");
+  const shell = parser.parseFromString(templatePeriodsHtml, "text/html");
   shell.head.querySelectorAll("link[rel='stylesheet']").forEach((node) => {
     node.remove();
   });
   const style = shell.createElement("style");
-  style.textContent = css;
+  style.textContent = templateStyleCss;
   shell.head.appendChild(style);
   shell.body.innerHTML = sheets.join("");
 
@@ -144,11 +144,13 @@ export async function abrirPlanillaParaImprimir(
   escribirDocumento(target, html);
 
   if (options.autoPrint ?? true) {
-    window.setTimeout(() => {
-      target.win.focus();
-      target.win.print();
-      target.cleanup?.();
-    }, 400);
+    // El logotipo y las fuentes deben completar su carga antes de medir la hoja de impresión.
+    const doc = target.win.document;
+    await Promise.all([doc.fonts.ready, ...Array.from(doc.images, (img) => img.decode().catch(() => {}))]);
+    if (target.win.closed) return;
+    target.win.focus();
+    target.win.print();
+    target.cleanup?.();
   }
 }
 
@@ -306,15 +308,13 @@ function rellenarPlantilla(
   const institucion = { ...DEFAULT_INSTITUCION, ...options.institucion };
   const totalEstudiantes = reporte.estudiantes.length;
 
-  setImage(doc, ".flag-box img", options.logoUrl ?? DEFAULT_LOGO_URL);
+  setImage(doc, ".flag-box img", new URL(options.logoUrl ?? DEFAULT_LOGO_URL, window.location.href).href);
   setHeader(doc, reporte, options);
   setInstitucion(doc, institucion);
   setEstudiantes(doc, estudiantes, rowsPerPage);
   setTotales(doc, reporte.totales);
   setProfesores(doc, reporte);
   setCurso(doc, reporte, institucion, totalEstudiantes, estudiantes.length);
-  setFooter(doc, institucion);
-
   doc.querySelector(".sheet")?.setAttribute("data-page", String(pageIndex + 1));
 }
 
@@ -339,8 +339,13 @@ function setInstitucion(doc: Document, institucion: InstitucionPlanilla) {
   setText(rows[2]?.querySelectorAll(".val")[1], institucion.entidadFederal);
   setText(rows[2]?.querySelectorAll(".val")[2], institucion.cdcee);
   setText(rows[3]?.querySelectorAll(".val")[0], institucion.director);
-  setText(rows[3]?.querySelectorAll(".val")[1], institucion.directorCedula);
+  const cedula = formatearDocumento(institucion.directorCedula);
+  setText(rows[3]?.querySelectorAll(".val")[1], cedula);
+  // El nombre y la cédula de dirección se repiten en la sección de remisión.
+  setText(doc.querySelector("[data-field='remision-director']"), institucion.director);
+  setText(doc.querySelector("[data-field='remision-cedula']"), cedula);
 }
+
 
 function setEstudiantes(
   doc: Document,
@@ -358,7 +363,7 @@ function setEstudiantes(
     const row = doc.createElement("tr");
     const base = [
       String(index + 1).padStart(2, "0"),
-      estudiante?.cedula,
+      formatearDocumento(estudiante?.cedula),
       estudiante?.apellido,
       estudiante?.nombre,
       estudiante?.lugarNacimiento ?? estudiante?.lugar_nacimiento,
@@ -369,18 +374,21 @@ function setEstudiantes(
       fecha.anio,
     ];
 
-    for (const value of base) {
-      appendCell(doc, row, studentCell(value));
+    for (const [columna, value] of base.entries()) {
+      // Desde EF (entidad federal) las casillas vacías llevan un solo asterisco.
+      const vacia = columna < 5 ? CELDA_ESTUDIANTE_VACIA : "*";
+      ponerDatoPlanilla(doc, row, String(value ?? "").trim() || vacia);
     }
 
     for (const area of AREAS) {
-      appendCell(
-        doc,
-        row,
-        studentCell(
-          estudiante?.notas?.[area.codigo] || estudiante?.marcas?.[area.codigo],
-        ),
-      );
+      // La celda muestra la calificación registrada o el código de asistencia o cursado.
+      const nota = String(estudiante?.notas?.[area.codigo] ?? "").trim();
+      const marca = estudiante?.marcas?.[area.codigo] ?? "";
+      const literal = area.codigo === "OV" && (LITERALES_OV as readonly string[]).includes(nota);
+      const resultado = /^\d+$/.test(nota) || literal || CODIGOS_AREA.has(nota)
+        ? nota
+        : CODIGOS_AREA.has(marca) ? marca : "*";
+      appendCell(doc, row, resultado, "nota-area");
     }
 
     tbody.appendChild(row);
@@ -412,7 +420,7 @@ function setTotales(
       label.className = "total-label";
       label.colSpan = 3;
       label.rowSpan = 5;
-      label.innerHTML = "Total de Areas<br>de Formacion";
+      label.textContent = "Total de Áreas de Formación";
       tr.appendChild(label);
     }
 
@@ -443,14 +451,14 @@ function setProfesores(doc: Document, reporte: PlanillaReporte) {
 
     appendCell(doc, tr, String(index + 1).padStart(2, "0"));
     appendCell(doc, tr, area.codigo, "p-abrev");
-    appendCell(doc, tr, profesoresArea?.asignatura ?? area.nombre, "p-area");
-    appendCell(
+    ponerDatoPlanilla(doc, tr, profesoresArea?.asignatura ?? area.nombre, "p-area");
+    ponerDatoPlanilla(
       doc,
       tr,
       profesor ? `${profesor.apellido} ${profesor.nombre}`.trim() : "",
       "p-name",
     );
-    appendCell(doc, tr, profesor?.cedula ?? "");
+    appendCell(doc, tr, formatearDocumento(profesor?.cedula));
     appendCell(doc, tr, "");
     tbody.appendChild(tr);
   });
@@ -467,23 +475,19 @@ function setCurso(
   setText(cells[0], institucion.planEstudio);
   setText(cells[1], institucion.codigoPlan);
   setText(cells[2], reporte.anioGrado);
-  setText(cells[3], reporte.seccion);
+  setText(cells[3], reporte.seccion.toUpperCase());
 
   const split = cells[4]?.querySelectorAll(".curso-split div");
   setText(split?.[0], totalEstudiantes);
   setText(split?.[1], estudiantesPagina);
 }
 
-function setFooter(_doc: Document, _institucion: InstitucionPlanilla) {
-  // Cambio: remisión, recepción, firmas y observaciones quedan en blanco.
-}
-
 function inferirMesAnio(reporte: PlanillaReporte) {
-  const fin = reporte.periodo.nombre.split("-")[1] ?? "";
+  const [inicio, fin = ""] = reporte.periodo.nombre.split("-");
   const tipo = normalizar(reporte.tipo);
 
-  if (tipo.includes("PENDIENTE") && tipo.includes("OCTUBRE")) return `OCTUBRE ${fin}`;
-  if (tipo.includes("PENDIENTE") && tipo.includes("DICIEMBRE")) return `DICIEMBRE ${fin}`;
+  if (tipo.includes("PENDIENTE") && tipo.includes("OCTUBRE")) return `OCTUBRE ${inicio}`;
+  if (tipo.includes("PENDIENTE") && tipo.includes("DICIEMBRE")) return `DICIEMBRE ${inicio}`;
   if (tipo.includes("PENDIENTE") && tipo.includes("ENERO")) return `ENERO ${fin}`;
   if (tipo.includes("PENDIENTE") && tipo.includes("JUNIO")) return `JUNIO ${fin}`;
   if (tipo.includes("REVISION")) return `AGOSTO ${fin}`;
@@ -523,6 +527,17 @@ function appendCell(
   if (className) cell.className = className;
   cell.textContent = value === null || value === undefined ? "" : String(value);
   row.appendChild(cell);
+  return cell;
+}
+
+function ponerDatoPlanilla(doc: Document, row: HTMLTableRowElement, value: unknown, className = "") {
+  const celda = appendCell(doc, row, "", className);
+  const dato = doc.createElement("span");
+  dato.className = "dato-planilla";
+  if (value === CELDA_ESTUDIANTE_VACIA) dato.classList.add("dato-vacio");
+  setText(dato, value);
+  if (dato.textContent) celda.title = dato.textContent;
+  celda.appendChild(dato);
 }
 
 function chunk<T>(items: T[], size: number) {
@@ -537,89 +552,9 @@ function formatCount(value: number | undefined) {
   return String(value ?? 0).padStart(2, "0");
 }
 
-function studentCell(value: unknown) {
-  // Cambio: las celdas vacias de filas estudiantiles se imprimen con ***.
-  if (value === null || value === undefined || value === "") return EMPTY_STUDENT_CELL;
-  return value;
-}
-
-
 function normalizar(value: string) {
   return value
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .toUpperCase();
-}
-
-function normalizarMojibake(template: string) {
-  // Cambio: primero intenta reparar mojibake de forma generica en la plantilla.
-  template = corregirMojibakeGenerico(template);
-
-  const replacements: Record<string, string> = {
-    "CÃ³digo": "Codigo",
-    "AÃ±o": "Año",
-    "EvaluaciÃ³n": "Evaluacion",
-    "InstituciÃ³n": "Institucion",
-    "Educativa": "Educativa",
-    "DenominaciÃ³n": "Denominacion",
-    "EpÃ³nimo": "Eponimo",
-    "DirecciÃ³n": "Direccion",
-    "TelÃ©fono": "Telefono",
-    "Municipio": "Municipio",
-    "Entidad Federal": "Entidad Federal",
-    "CÃ©dula": "Cedula",
-    "IdentificaciÃ³n": "Identificacion",
-    "NÂº": "Nº",
-    "FORMACIÃ“N": "FORMACION",
-    "CIENTÃFICA": "CIENTIFICA",
-    "TECNOLÃ“GICA": "TECNOLOGICA",
-    "ÃREAS": "AREAS",
-    "Ãrea": "Area",
-    "Ãreas": "Areas",
-    "AÃ‘O": "AÑO",
-    "PÃGINA": "PAGINA",
-    "SECCIÃ“N": "SECCION",
-    "CÃ“DIGO": "CODIGO",
-    "CIENCIA Y TECNOLOGÃA": "CIENCIA Y TECNOLOGIA",
-    "MatemÃ¡tica": "Matematica",
-    "EducaciÃ³n FÃ­sica": "Educacion Fisica",
-    "BiologÃ­a": "Biologia",
-    "FÃ­sica": "Fisica",
-    "QuÃ­mica": "Quimica",
-    "GeografÃ­a": "Geografia",
-    "SoberanÃ­a": "Soberania",
-    "InnovaciÃ³n": "Innovacion",
-    "TecnolÃ³gica": "Tecnologica",
-    "OrientaciÃ³n": "Orientacion",
-    "Vocacional": "Vocacional",
-    "RemisiÃ³n": "Remision",
-    "RecepciÃ³n": "Recepcion",
-    "InstituciÃ“N": "Institucion",
-  };
-
-  return Object.entries(replacements).reduce(
-    (current, [from, to]) => current.replaceAll(from, to),
-    template,
-  );
-}
-
-function corregirMojibakeGenerico(value: string) {
-  let current = value;
-
-  for (let index = 0; index < 2; index += 1) {
-    const decoded = decodeLatin1AsUtf8(current);
-    if (badEncodingScore(decoded) >= badEncodingScore(current)) break;
-    current = decoded;
-  }
-
-  return current;
-}
-
-function decodeLatin1AsUtf8(value: string) {
-  const bytes = Uint8Array.from(Array.from(value), (char) => char.charCodeAt(0) & 0xff);
-  return new TextDecoder("utf-8").decode(bytes);
-}
-
-function badEncodingScore(value: string) {
-  return (value.match(/[\u00c3\u00c2\ufffd]/g) ?? []).length;
 }

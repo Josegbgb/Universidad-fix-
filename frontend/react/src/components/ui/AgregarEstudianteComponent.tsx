@@ -7,6 +7,7 @@ import Typography from "@mui/material/Typography";
 import Modal from "@mui/material/Modal";
 import {
   useForm,
+  useWatch,
   Controller,
   type Control,
   type FieldErrors,
@@ -27,6 +28,7 @@ import {
   hardDeleteRepresentante,
 } from "@/api/representantes.ts";
 import RepresentanteAutocomplete from "../RepresentanteAutocomplete.tsx";
+import { documentoParaGuardar, formatearDocumento, separarDocumento, type Documento, type TipoDocumento } from "@documentos";
 
 //
 //
@@ -55,7 +57,7 @@ interface BasicModalProps {
   content?: React.ReactNode;
   nombre?: string;
   apellido?: string;
-  cedula?: number;
+  cedula?: Documento;
   correo?: string;
   telefono?: string;
   lugar_nacimiento?: string;
@@ -73,7 +75,7 @@ interface FormProps {
   onSuccess: () => void;
   nombre?: string;
   apellido?: string;
-  cedula?: number;
+  cedula?: Documento;
   correo?: string;
   telefono?: string;
   lugar_nacimiento?: string;
@@ -85,7 +87,6 @@ interface FormProps {
 const estudiantesCampos = [
   { label: "Nombre", name: "nombre" },
   { label: "Apellido", name: "apellido" },
-  { label: "Cedula", name: "cedula" },
   { label: "Telefono", name: "telefono" },
   { label: "Correo", name: "correo" },
   // Cambio: campos oficiales requeridos por la planilla 31060.
@@ -121,6 +122,45 @@ function Dato({ label, value }: { label: string; value?: string | number }) {
       </Typography>
     </Box>
   );
+}
+
+function CamposDocumento({ control, register, errors, cedula }: {
+  control: Control<Record<string, any>>;
+  register: UseFormRegister<Record<string, any>>;
+  errors: FieldErrors<Record<string, any>>;
+  cedula?: Documento;
+}) {
+  const inicial = separarDocumento(cedula);
+  const tipoInicial = inicial.tipo === "E" ? "V" : inicial.tipo;
+  const tipo = useWatch({ control, name: "estudiante.tipo_documento", defaultValue: tipoInicial }) as TipoDocumento;
+  const error = (errors.estudiante as any)?.cedula;
+  return <>
+    <Controller
+      name="estudiante.tipo_documento"
+      control={control}
+      defaultValue={tipoInicial}
+      render={({ field }) => (
+        <TextField {...field} select size="small" label="Tipo de documento">
+          <MenuItem value="V">Cédula de identidad (V)</MenuItem>
+          <MenuItem value="CE">Cédula educativa (CE)</MenuItem>
+          <MenuItem value="P">Pasaporte (P)</MenuItem>
+        </TextField>
+      )}
+    />
+    <TextField
+      size="small"
+      label="Número de documento"
+      defaultValue={inicial.numero}
+      error={Boolean(error)}
+      helperText={error?.message as string}
+      inputProps={{ inputMode: tipo === "V" ? "numeric" : "text" }}
+      {...register("estudiante.cedula", {
+        required: "El número de documento es obligatorio",
+        validate: (numero, valores) => documentoParaGuardar(numero, valores.estudiante.tipo_documento) !== null
+          || "Introduce un número válido para el tipo seleccionado",
+      })}
+    />
+  </>;
 }
 
 // Cambio: sexo (desplegable) y fecha de nacimiento (selector) para la planilla 31060.
@@ -215,15 +255,13 @@ export function Form({
   const onSubmitOrPatch = async (data: Record<string, any>) => {
     setShowError(false);
     setErrorMsg("");
-    console.log(id_to_rel);
-    console.log(data);
-
-    console.log("Grado");
+    const documento = documentoParaGuardar(data.estudiante?.cedula, data.estudiante?.tipo_documento);
     const estudianteObject = {
       ...(data.estudiante?.nombre && { nombre: data.estudiante.nombre }),
       ...(data.estudiante?.apellido && { apellido: data.estudiante.apellido }),
-      ...(data.estudiante?.cedula && {
-        cedula: Number(data.estudiante.cedula),
+      ...(documento !== null && (!id_estudiante || documento !== documentoParaGuardar(cedula)) && {
+        cedula: data.estudiante.cedula,
+        tipo_documento: data.estudiante.tipo_documento,
       }),
       ...(data.estudiante?.telefono && {
         telefono: data.estudiante.telefono,
@@ -469,6 +507,7 @@ export function Form({
                 gap: 2,
               }}
             >
+              <CamposDocumento control={control} register={register} errors={errors} cedula={cedula} />
               {estudiantesCampos.map((elemento) => {
                 const fieldName = elemento.name;
                 const fieldError = (errors.estudiante as any)?.[fieldName];
@@ -479,26 +518,8 @@ export function Form({
                     label={elemento.label}
                     error={!!fieldError}
                     helperText={fieldError?.message as string}
-                    inputProps={
-                      fieldName === "telefono" || fieldName === "cedula"
-                        ? { inputMode: "numeric" }
-                        : undefined
-                    }
+                    inputProps={fieldName === "telefono" ? { inputMode: "numeric" } : undefined}
                     {...register(`estudiante.${fieldName}`, {
-                      ...(fieldName === "cedula" && {
-                        min: {
-                          value: 1000000,
-                          message: "La cédula debe ser mayor a 1,000,000",
-                        },
-                        max: {
-                          value: 50000000,
-                          message: "La cédula no puede superar 50,000,000",
-                        },
-                        pattern: {
-                          value: /^[0-9]+$/,
-                          message: "Solo se permiten números",
-                        },
-                      }),
                       ...(fieldName === "telefono" && {
                         minLength: {
                           value: 11,
@@ -561,7 +582,7 @@ export function Form({
             >
               <Dato label="Nombre" value={nombre} />
               <Dato label="Apellido" value={apellido} />
-              <Dato label="Cédula" value={cedula} />
+              <Dato label="Documento" value={formatearDocumento(cedula)} />
               <Dato label="Correo" value={correo} />
               <Dato label="Teléfono" value={telefono} />
               <Dato label="Lugar de nacimiento" value={lugar_nacimiento} />
@@ -621,6 +642,7 @@ export function Form({
               gap: 2,
             }}
           >
+            <CamposDocumento control={control} register={register} errors={errors} />
             {estudiantesCampos.map((elemento) => {
               const fieldName = elemento.name;
               const fieldError = (errors.estudiante as any)?.[fieldName];
@@ -630,35 +652,11 @@ export function Form({
                   key={elemento.name}
                   size="small"
                   label={elemento.label}
-                  type={
-                    fieldName === "cedula" || fieldName === "telefono"
-                      ? "text"
-                      : "text"
-                  }
                   error={!!fieldError}
                   helperText={fieldError?.message as string}
-                  inputProps={
-                    fieldName === "telefono" || fieldName === "cedula"
-                      ? { inputMode: "numeric" }
-                      : undefined
-                  }
+                  inputProps={fieldName === "telefono" ? { inputMode: "numeric" } : undefined}
                   {...register(`estudiante.${fieldName}`, {
                     required: "Este campo es obligatorio",
-
-                    ...(fieldName === "cedula" && {
-                      min: {
-                        value: 1000000,
-                        message: "La cédula debe ser mayor a 1,000,000",
-                      },
-                      max: {
-                        value: 50000000,
-                        message: "La cédula no puede superar 50,000,000",
-                      },
-                      pattern: {
-                        value: /^[0-9]+$/,
-                        message: "Solo se permiten números",
-                      },
-                    }),
 
                     ...(fieldName === "telefono" && {
                       minLength: {

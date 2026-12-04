@@ -1,38 +1,70 @@
 import { useEffect, useState } from "react";
-import Box from "@mui/material/Box";
-import Button from "@mui/material/Button";
-import Divider from "@mui/material/Divider";
-import Stack from "@mui/material/Stack";
-import Typography from "@mui/material/Typography";
+import { Alert, Box, Button, Chip, Divider, Stack, Typography } from "@mui/material";
 import TelegramIcon from "@mui/icons-material/Telegram";
-import {
-  generarCodigoTelegram,
-  obtenerEstadoTelegram,
-  type TelegramCodigo,
-} from "@/api/telegram";
+import { etiquetaBot, etiquetaVinculo, generarCodigoTelegram, obtenerEstadoTelegram, desvincularTelegram,
+  type TelegramCodigo, type TelegramEstado } from "@/api/telegram";
+
+export function PanelCodigoTelegram({ codigo }: { codigo: TelegramCodigo }) {
+  const [copiado, setCopiado] = useState(false);
+  const comando = `/vincular ${codigo.codigo}`;
+  return (
+    <Box sx={{ border: 1, borderColor: "divider", borderRadius: 2, p: 2 }}>
+      <Stack spacing={1.5}>
+        <Typography variant="body2">{codigo.instrucciones}</Typography>
+        <Typography component="code" variant="h6" sx={{ fontFamily: "monospace", userSelect: "all" }}>{comando}</Typography>
+        <Typography variant="caption" color="text.secondary">
+          Vence el {new Date(codigo.expira_at).toLocaleString("es-VE", { timeZone: "America/Caracas" })}.
+        </Typography>
+        <Stack direction="row" flexWrap="wrap" gap={1}>
+          {codigo.enlace && <Button href={codigo.enlace} target="_blank" rel="noopener noreferrer" variant="contained" startIcon={<TelegramIcon />}>Abrir Telegram</Button>}
+          <Button variant="outlined" onClick={async () => {
+            try { await navigator.clipboard.writeText(comando); setCopiado(true); }
+            catch { setCopiado(false); }
+          }}>{copiado ? "Comando copiado" : "Copiar comando"}</Button>
+        </Stack>
+      </Stack>
+    </Box>
+  );
+}
 
 export default function TelegramLinkSection() {
   const [codigo, setCodigo] = useState<TelegramCodigo | null>(null);
-  const [vinculado, setVinculado] = useState(false);
+  const [estado, setEstado] = useState<TelegramEstado>();
   const [loading, setLoading] = useState(false);
-  const [mensaje, setMensaje] = useState("");
+  const [error, setError] = useState("");
 
   useEffect(() => {
-    obtenerEstadoTelegram()
-      .then((estado) => setVinculado(estado.vinculado))
-      .catch(() => setVinculado(false));
+    let vigente = true;
+    async function consultar() {
+      try {
+        const datos = await obtenerEstadoTelegram();
+        if (vigente) {
+          setEstado(datos);
+          setError("");
+        }
+      } catch {
+        if (vigente) setError("No se pudo consultar tu vínculo de Telegram.");
+      }
+    }
+    void consultar();
+    const alVolver = () => { if (document.visibilityState === "visible") void consultar(); };
+    document.addEventListener("visibilitychange", alVolver);
+    return () => { vigente = false; document.removeEventListener("visibilitychange", alVolver); };
   }, []);
 
-  async function generarCodigo() {
+  async function operar(accion: "generar" | "desvincular" | "consultar") {
+    if (accion === "desvincular" && !window.confirm("¿Desvincular tu cuenta de Telegram?")) return;
+    setError("");
     setLoading(true);
-    setMensaje("");
     try {
-      // Cambio: genera un codigo de un solo uso desde la cuenta autenticada.
-      const data = await generarCodigoTelegram();
-      setCodigo(data);
-      setMensaje("Codigo generado correctamente");
+      if (accion === "generar") setCodigo(await generarCodigoTelegram());
+      else {
+        const datos = await (accion === "desvincular" ? desvincularTelegram() : obtenerEstadoTelegram());
+        setEstado(datos);
+        if (!datos.vinculado || datos.data?.updated_at !== estado?.data?.updated_at) setCodigo(null);
+      }
     } catch (error) {
-      setMensaje(error instanceof Error ? error.message : "ERROR_TELEGRAM");
+      setError(error instanceof Error ? error.message : "No se pudo completar la operación.");
     } finally {
       setLoading(false);
     }
@@ -42,58 +74,20 @@ export default function TelegramLinkSection() {
     <Box sx={{ mt: 4 }}>
       <Divider sx={{ mb: 3 }} />
       <Stack spacing={2}>
-        <Box>
-          <Typography variant="h6" fontWeight="bold">
-            Telegram
-          </Typography>
-          <Typography variant="body2" color="text.secondary">
-            Estado: {vinculado ? "Cuenta vinculada" : "Sin vincular"}
-          </Typography>
-        </Box>
-
-        <Button
-          variant="outlined"
-          startIcon={<TelegramIcon />}
-          onClick={generarCodigo}
-          disabled={loading}
-          sx={{ alignSelf: "flex-start", fontWeight: "bold" }}
-        >
-          {loading ? "Generando..." : "Vincular cuenta de Telegram"}
-        </Button>
-
-        {codigo && (
-          <Box
-            sx={{
-              border: "1px solid",
-              borderColor: "divider",
-              borderRadius: 2,
-              p: 2,
-            }}
-          >
-            <Typography variant="body2" color="text.secondary">
-              Envia este comando a {codigo.bot_username ?? "tu bot"}:
-            </Typography>
-            <Typography
-              variant="h5"
-              fontWeight="bold"
-              sx={{ mt: 1 }}
-            >
-              /vincular {codigo.codigo}
-            </Typography>
-            <Typography variant="caption" color="text.secondary">
-              Expira: {new Date(codigo.expira_at).toLocaleString()}
-            </Typography>
-          </Box>
-        )}
-
-        {mensaje && (
-          <Typography
-            variant="body2"
-            color={mensaje.includes("correctamente") ? "success.main" : "error"}
-          >
-            {mensaje}
-          </Typography>
-        )}
+        <Typography variant="h6" fontWeight={700}>Telegram</Typography>
+        {estado && <Stack direction="row" gap={1} flexWrap="wrap">
+          <Chip size="small" color={estado.vinculacion === "vinculado" ? "success" : "default"} label={etiquetaVinculo[estado.vinculacion]} />
+          <Chip size="small" variant="outlined" label={etiquetaBot[estado.bot.estado]} />
+          {estado.data?.username && <Typography variant="body2" color="text.secondary">@{estado.data.username}</Typography>}
+        </Stack>}
+        <Stack direction="row" gap={1} flexWrap="wrap">
+          <Button variant="outlined" startIcon={<TelegramIcon />} disabled={loading || !estado?.bot.disponible}
+            onClick={() => void operar("generar")}>{estado?.vinculado ? "Cambiar cuenta de Telegram" : "Vincular Telegram"}</Button>
+          <Button disabled={loading} onClick={() => void operar("consultar")}>Consultar estado</Button>
+          {estado?.vinculado && <Button color="error" disabled={loading} onClick={() => void operar("desvincular")}>Desvincular</Button>}
+        </Stack>
+        {codigo && <PanelCodigoTelegram key={codigo.codigo} codigo={codigo} />}
+        {error && <Alert severity="error">{error}</Alert>}
       </Stack>
     </Box>
   );

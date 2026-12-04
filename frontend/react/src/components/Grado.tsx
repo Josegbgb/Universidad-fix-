@@ -1,15 +1,12 @@
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { Button } from "react-bootstrap";
-import { FormularioModal } from "./FormularioModal";
-import ModalContainer from "./ModalContainer";
+import { formatearDocumento } from "@documentos";
 import { AlertDemo } from "./Alert";
-import { forwardRef, useState, useEffect, type ReactElement, type Ref } from "react";
+import { forwardRef, useCallback, useState, useEffect, type ReactElement, type Ref } from "react";
 import Dialog from "@mui/material/Dialog";
 import Zoom from "@mui/material/Zoom";
 import type { TransitionProps } from "@mui/material/transitions";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
-import Snackbar from "@mui/material/Snackbar";
-import Alert from "@mui/material/Alert";
 import SearchIcon from "@mui/icons-material/Search";
 import EditIcon from "@mui/icons-material/Edit";
 import SwapHorizIcon from "@mui/icons-material/SwapHoriz";
@@ -19,10 +16,12 @@ import UndoIcon from "@mui/icons-material/Undo";
 import IconButton from "@mui/material/IconButton";
 import Tooltip from "@mui/material/Tooltip";
 import {
-  estudiante_grado_rel,
+  obtenerMatriculaGrado,
   eliminar_rel_estudiante_grado,
 } from "../api/estudiantes";
-import { obtenerPeriodoActivo } from "@/api/periodos";
+import { obtenerPeriodoActivo, obtenerPeriodoPorId, type PeriodoEscolar } from "@/api/periodos";
+import { obtenerOrientador, obtenerSabanaGrado, type DocenteOrientador, type SabanaGrado } from "@/api/ProfesoresPonerNotas";
+import { fetchWithAuth } from "@/api/apiClient";
 import type { Estudiantes } from "@/interfaces/interface";
 
 import { DisponiblesAgregar } from "./DisponiblesAgregar";
@@ -33,8 +32,13 @@ import BasicModal from "./ui/AgregarEstudianteComponent";
 import ToggleButton from "@mui/material/ToggleButton";
 import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import Box from "@mui/material/Box";
+import Chip from "@mui/material/Chip";
+import TextField from "@mui/material/TextField";
+import MenuItem from "@mui/material/MenuItem";
 import Typography from "@mui/material/Typography";
 import { TablaNotasAdmin } from "./TablaNotaAdmin";
+import { DocenteOrientadorControl } from "./DocenteOrientador";
+import GenerarBoletines from "./GenerarBoletines";
 
 //
 //
@@ -47,10 +51,27 @@ const TransicionSabana = forwardRef(function TransicionSabana(
   return <Zoom ref={ref} {...props} timeout={{ enter: 350, exit: 250 }} />;
 });
 //
-const MSG_SIN_PERIODO =
-  "Debe existir un periodo escolar activo para agregar estudiantes.";
 export default function Grado() {
+  const [parametros] = useSearchParams();
+  // Cambiar de período o grado descarta los datos, notas abiertas y modales de la consulta anterior.
+  return <DetalleGrado
+    key={parametros.toString()}
+    anio={Number(parametros.get("anio"))}
+    seccion={parametros.get("seccion") ?? ""}
+    id_grado={Number(parametros.get("id"))}
+    idPeriodoSolicitado={parametros.get("periodo")}
+  />;
+}
+
+function DetalleGrado({ anio, seccion, id_grado, idPeriodoSolicitado }: {
+  anio: number;
+  seccion: string;
+  id_grado: number;
+  idPeriodoSolicitado: string | null;
+}) {
   const [view, setView] = useState<"estudiantes" | "notas">("estudiantes");
+  const [periodo, setPeriodo] = useState<PeriodoEscolar | null>(null);
+  const [errorPeriodo, setErrorPeriodo] = useState("");
   const [confirmarCambioGrado, setConfirmarCambioGrado] = useState<{
     id_estudiante: number;
     id_grado_nuevo: number;
@@ -65,21 +86,18 @@ export default function Grado() {
     id_relacion: number; // Necesitamos el ID de la relación (est.id)
   } | null>(null);
   const [loadingCambioGrado, setLoadingCambioGrado] = useState(false);
-  const [sinPeriodo, setSinPeriodo] = useState(false);
-  const [errorPeriodo, setErrorPeriodo] = useState("");
-  const [searchParams] = useSearchParams();
-  const anio = Number(searchParams.get("anio"));
-  const seccion = searchParams.get("seccion")!;
-  const id_grado = Number(searchParams.get("id"));
   const [showRetirar, setShowRetirar] = useState<number | null>(null);
+  const [lapsoRetiro, setLapsoRetiro] = useState<number | "">("");
+  const [errorRetiro, setErrorRetiro] = useState("");
+  const [retirando, setRetirando] = useState(false);
   const [actualizarGrado, setShowActualizarGrado] = useState<number | null>(
     null,
   );
 
   const [estudiantes, setEstudiantes] = useState<Estudiantes[]>([]);
+  const [cargandoMatricula, setCargandoMatricula] = useState(true);
+  const [errorMatricula, setErrorMatricula] = useState("");
 
-  const [showEdit, setShowEdit] = useState(false);
-  const [idEstudiante] = useState<number>(0);
   const [showAlert, setShowAlert] = useState<
     "" | "agregar" | "eliminar" | "actualizar"
   >("");
@@ -94,7 +112,7 @@ export default function Grado() {
   const revertirPromocion = async (id_estudiante: number) => {
     try {
       setLoadingRevertir(id_estudiante);
-      const res = await fetch(
+      const res = await fetchWithAuth(
         `http://localhost:1234/promociones/promocion/revertir/${id_estudiante}`,
         { method: "POST" },
       );
@@ -108,25 +126,35 @@ export default function Grado() {
       setLoadingRevertir(null);
     }
   };
-  type NotaAdmin = {
-    id_estudiante: number;
-    nombre: string;
-    apellido: string;
-    id_rel_estudiante_grado: number;
-    asignaturas: {
-      id_rel_grado_asignatura: number;
-      nombre: string;
-      notas: Record<number, number | null>;
-    }[];
-  };
-
-  const [notasData, setNotasData] = useState<NotaAdmin[]>([]);
+  const [notasData, setNotasData] = useState<SabanaGrado | null>(null);
   const [loadingNotas, setLoadingNotas] = useState(false);
+  const [errorNotas, setErrorNotas] = useState("");
+  const [orientador, setOrientador] = useState<DocenteOrientador | null>();
+  const [errorOrientador, setErrorOrientador] = useState("");
+  const idPeriodo = periodo?.id;
+  const puedeEditar = Boolean(periodo?.activo && !periodo.cerrado && !notasData?.soloLectura);
+
+  useEffect(() => {
+    if (!idPeriodo) return;
+    let vigente = true;
+    obtenerOrientador(id_grado, idPeriodo).then((docente) => {
+      if (vigente) setOrientador(docente);
+    }).catch(() => {
+      if (vigente) setErrorOrientador("No se pudo consultar el docente orientador.");
+    });
+    return () => { vigente = false; };
+  }, [id_grado, idPeriodo]);
+
+  function actualizarOrientador(docente: DocenteOrientador) {
+    setErrorOrientador("");
+    setOrientador(docente);
+    setNotasData((sabana) => sabana && { ...sabana, orientador: docente });
+  }
 
   const promoverEstudiante = async (id_estudiante: number) => {
     try {
       setLoadingPromover(id_estudiante);
-      const res = await fetch(
+      const res = await fetchWithAuth(
         `http://localhost:1234/promociones/promocion/promover/${id_estudiante}`,
         {
           method: "POST",
@@ -145,28 +173,24 @@ export default function Grado() {
       setLoadingPromover(null);
     }
   };
+  const cargarNotas = useCallback(async (silencioso = false) => {
+    if (!idPeriodo) return;
+    try {
+      // Al guardar una nota se refrescan los datos con la sábana abierta para conservar su desplazamiento.
+      if (!silencioso) setLoadingNotas(true);
+      setErrorNotas("");
+      setNotasData(await obtenerSabanaGrado(id_grado, idPeriodo));
+    } catch {
+      setErrorNotas("No se pudo cargar la sábana de notas.");
+    } finally {
+      if (!silencioso) setLoadingNotas(false);
+    }
+  }, [id_grado, idPeriodo]);
   useEffect(() => {
     if (view === "notas") {
-      cargarNotas();
+      void cargarNotas();
     }
-  }, [view]);
-  const cargarNotas = async (silencioso = false) => {
-    try {
-      // Cambio: en recargas silenciosas no se desmonta la sábana (conserva el scroll).
-      if (!silencioso) setLoadingNotas(true);
-      const periodo = await obtenerPeriodoActivo();
-      // Cambio: la sabana administrativa lee notas dentro del periodo activo.
-      const res = await fetch(
-        `http://localhost:1234/profesor/admin/notas/grado/${id_grado}?id_periodo=${periodo.id}`,
-      );
-      const data = await res.json();
-      setNotasData(data);
-    } catch (e) {
-      console.error(e);
-    } finally {
-      setLoadingNotas(false);
-    }
-  };
+  }, [view, cargarNotas]);
   //
   // Función centralizada para ejecutar el cambio de grado
   const ejecutarCambioDeGrado = async (
@@ -204,32 +228,54 @@ export default function Grado() {
   };
   //
   //
-  async function cargar() {
-    const data = await estudiante_grado_rel(Number(anio), seccion);
-    setEstudiantes(data);
-  }
+  const cargar = useCallback(async () => {
+    if (!idPeriodo) return;
+    try {
+      setErrorMatricula("");
+      setEstudiantes(await obtenerMatriculaGrado(id_grado, idPeriodo));
+    } catch {
+      setErrorMatricula("No se pudo consultar la matrícula del grado.");
+    } finally {
+      setCargandoMatricula(false);
+    }
+  }, [id_grado, idPeriodo]);
 
   async function eliminarRelGradoEstudiante(id: number) {
-    await eliminar_rel_estudiante_grado(id);
-    cargar();
+    if (!lapsoRetiro || !idPeriodo) return;
+    setRetirando(true);
+    setErrorRetiro("");
+    try {
+      await eliminar_rel_estudiante_grado(id, id_grado, idPeriodo, lapsoRetiro);
+      await cargar();
+      setShowAlert("eliminar");
+      setShowRetirar(null);
+    } catch (error) {
+      setErrorRetiro(error instanceof Error ? error.message : "No se pudo registrar el retiro.");
+    } finally {
+      setRetirando(false);
+    }
   }
 
   useEffect(() => {
-    cargar();
-  }, [anio, seccion]);
+    void cargar();
+  }, [cargar]);
 
-    useEffect(() => {
-    obtenerPeriodoActivo()
-      .then((periodo) => setSinPeriodo(!periodo?.id))
-      .catch(() => setSinPeriodo(true));
-  }, []);
+  useEffect(() => {
+    const consulta = idPeriodoSolicitado === null
+      ? obtenerPeriodoActivo()
+      : obtenerPeriodoPorId(Number(idPeriodoSolicitado));
+    consulta.then(setPeriodo).catch(() => {
+      setErrorPeriodo(idPeriodoSolicitado === null
+        ? "Debe existir un período escolar activo para consultar el grado."
+        : "No se pudo consultar el período escolar seleccionado.");
+    });
+  }, [idPeriodoSolicitado]);
 
-  console.log(estudiantes);
   // ✅ Tipo para las filas de la tabla
   type FilaEstudiante = {
     nombre: string;
     apellido: string;
-    cedula: number;
+    cedula: string;
     telefono: string;
     correo: string;
     lugar_nacimiento: string;
@@ -247,25 +293,25 @@ export default function Grado() {
   }[] = [
     { label: "Nombre", key: "nombre", sortable: true },
     { label: "Apellido", key: "apellido", sortable: true },
-    { label: "Cédula", key: "cedula", sortable: true },
+    { label: "Documento", key: "cedula", sortable: true, minWidth: 140 },
     { label: "Telefono", key: "telefono", sortable: true },
     { label: "Correo", key: "correo", sortable: true },
     // Cambio: muestra datos oficiales del estudiante dentro del grado.
     { label: "Lugar de nacimiento", key: "lugar_nacimiento", sortable: true },
     { label: "Entidad Federal", key: "entidad_federal", sortable: true },
-    { label: "Opciones", key: "acciones", width: 240, minWidth: 240 },
   ];
+  if (puedeEditar) columnas.push({ label: "Opciones", key: "acciones", width: 240, minWidth: 240 });
 
   // ✅ Filas según los estudiantes
   const filas: FilaEstudiante[] = estudiantes.map((est) => ({
     nombre: est.nombre,
     apellido: est.apellido,
-    cedula: est.cedula,
+    cedula: formatearDocumento(est.cedula),
     telefono: est.telefono,
     correo: est.correo,
     lugar_nacimiento: est.lugar_nacimiento || "-",
     entidad_federal: est.entidad_federal || "-",
-    acciones: (
+    acciones: puedeEditar ? (
       <div
         style={{
           display: "flex",
@@ -321,7 +367,11 @@ export default function Grado() {
         <Tooltip title="Retirar del grado">
           <IconButton
             color="error"
-            onClick={() => setShowRetirar(est.id_estudiante)}
+            onClick={() => {
+              setLapsoRetiro("");
+              setErrorRetiro("");
+              setShowRetirar(est.id_estudiante);
+            }}
           >
             <PersonRemoveIcon />
           </IconButton>
@@ -352,16 +402,20 @@ export default function Grado() {
           open={showRetirar === est.id_estudiante}
           onClose={() => setShowRetirar(null)}
           content={
-            "Al confirmar estaría eliminando a este estudiante de este año y sección."
+            <Box sx={{ p: 2 }}>
+              <Typography sx={{ mb: 2 }}>El retiro quedará registrado en la sábana de esta sección.</Typography>
+              <TextField select label="Lapso del retiro" value={lapsoRetiro} size="small" fullWidth
+                onChange={(event) => setLapsoRetiro(Number(event.target.value))}>
+                {[1, 2, 3].map((lapso) => <MenuItem key={lapso} value={lapso}>Lapso {lapso}</MenuItem>)}
+              </TextField>
+              {errorRetiro && <Typography role="alert" color="error">{errorRetiro}</Typography>}
+            </Box>
           }
           optionalBtn={
             <Button
               variant="danger"
-              onClick={async () => {
-                eliminarRelGradoEstudiante(est.id_estudiante);
-                setShowAlert("eliminar");
-                setShowRetirar(null);
-              }}
+              disabled={!lapsoRetiro || retirando}
+              onClick={() => void eliminarRelGradoEstudiante(est.id_estudiante)}
             >
               Retirar
             </Button>
@@ -501,8 +555,13 @@ export default function Grado() {
           }
         />
       </div>
-    ),
+    ) : null,
   }));
+
+  const indicadorPeriodo = periodo && <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap", mt: 0.5 }}>
+    <Chip size="small" label={`Período ${periodo.nombre}`} />
+    {!puedeEditar && <Chip size="small" variant="outlined" label={periodo.cerrado ? "Cerrado · Solo lectura" : "Solo lectura"} />}
+  </Box>;
 
   return (
     <>
@@ -519,16 +578,21 @@ export default function Grado() {
           borderColor: "divider",
         }}
       >
-        <Typography variant="h5" fontWeight="bold" sx={{ flexGrow: 1 }}>
-          {`Año ${anio} - Sección ${seccion}`}
-        </Typography>
-     <Box
-          onClickCapture={(e) => {
-            if (!sinPeriodo) return;
-            e.stopPropagation();
-            setErrorPeriodo(MSG_SIN_PERIODO);
-          }}
-        >
+        <ButtonMUI component={Link} to={`/admin/dashboard/grados${idPeriodo ? `?periodo=${idPeriodo}` : ""}`} startIcon={<ArrowBackIcon />} sx={{ textTransform: "none" }}>
+          Grados
+        </ButtonMUI>
+        <Box sx={{ flexGrow: 1 }}>
+          <Typography variant="h5" fontWeight="bold">
+            {`Año ${anio} - Sección ${seccion.toUpperCase()}`}
+          </Typography>
+          {indicadorPeriodo}
+          {idPeriodo && orientador !== undefined && <DocenteOrientadorControl idGrado={id_grado} idPeriodo={idPeriodo}
+            orientador={orientador} soloLectura={!puedeEditar} onGuardado={actualizarOrientador} />}
+          {errorOrientador && <Typography role="alert" color="error" variant="body2">{errorOrientador}</Typography>}
+        </Box>
+        {puedeEditar && <>
+        {idPeriodo && seccion.toUpperCase() !== "U" && <GenerarBoletines idGrado={id_grado} idPeriodo={idPeriodo}
+          estudiantes={estudiantes} orientadorAsignado={orientador === undefined ? undefined : Boolean(orientador)} />}
         <BasicModal
           btnText="Agregar estudiante"
           title="Formulario para crear y agregar estudiante"
@@ -537,7 +601,6 @@ export default function Grado() {
             cargar();
           }}
         />
-        </Box>
         <ButtonMUI
           onClick={() => setOpenModal(true)}
           size="medium"
@@ -557,6 +620,7 @@ export default function Grado() {
         >
           Buscar
         </ButtonMUI>
+        </>}
         <ToggleButtonGroup
           value={view}
           exclusive
@@ -566,12 +630,16 @@ export default function Grado() {
           size="small"
         >
           <ToggleButton value="estudiantes">Estudiantes</ToggleButton>
-          <ToggleButton value="notas">Notas</ToggleButton>
+          <ToggleButton value="notas" disabled={!periodo}>Notas</ToggleButton>
         </ToggleButtonGroup>
         {/* Modales y alertas exactamente iguales */}
       </Box>
-      {/* ✅ Tabla de MUI reemplazando la anterior */}
-      {estudiantes.length === 0 ? (
+      {/* El contenedor ensancha solo la lista de estudiantes de este año y sección. */}
+      {errorPeriodo || errorMatricula ? (
+        <Typography role="alert" color="error" textAlign="center">{errorPeriodo || errorMatricula}</Typography>
+      ) : cargandoMatricula ? (
+        <Typography color="text.secondary" textAlign="center">Cargando estudiantes…</Typography>
+      ) : estudiantes.length === 0 ? (
         <Box
           sx={{
             textAlign: "center",
@@ -584,19 +652,19 @@ export default function Grado() {
           }}
         >
           <Typography variant="h6" color="text.secondary" gutterBottom>
-            No hay estudiantes registrados en {anio} - {seccion.toUpperCase()}
+            No hay estudiantes registrados en {anio} - {seccion.toUpperCase()} para este período
           </Typography>
-          <Typography variant="body2" color="text.secondary">
+          {puedeEditar && <Typography variant="body2" color="text.secondary">
             Utiliza el botón "Agregar estudiante" o "Buscar" para inscribir
             estudiantes.
-          </Typography>
+          </Typography>}
         </Box>
        ) : (
-        <Box sx={{ display: "flex", justifyContent: "center", width: "100%" }}>
+        <Box sx={{ width: { xs: "100%", lg: "90%" }, minWidth: 0, mx: "auto" }}>
           <SortableTable<FilaEstudiante>
             columns={columnas}
             rows={filas}
-            maxWidth={1200}
+            responsive
           />
         </Box>
       )}
@@ -607,12 +675,18 @@ export default function Grado() {
         open={view === "notas"}
         onClose={() => setView("estudiantes")}
         slots={{ transition: TransicionSabana }}
+        // El fondo y la superficie siguen el tema durante la expansión.
+        sx={{ "& .MuiBackdrop-root": { bgcolor: "background.default" } }}
+        slotProps={{
+          paper: { sx: { bgcolor: "background.default", backgroundImage: "none", color: "text.primary", overflow: "hidden" } },
+        }}
       >
         <Box
           sx={{
             display: "flex",
             alignItems: "center",
             gap: 2,
+            flexWrap: "wrap",
             px: 3,
             py: 2,
             borderBottom: "2px solid",
@@ -627,42 +701,41 @@ export default function Grado() {
           >
             Estudiantes
           </ButtonMUI>
-          <Typography variant="h5" fontWeight="bold">
-            {`Año ${anio} - Sección ${seccion}`}
-          </Typography>
+          <Box>
+            <Typography variant="h5" fontWeight="bold">
+              {`Año ${anio} - Sección ${seccion.toUpperCase()}`}
+            </Typography>
+            {indicadorPeriodo}
+          </Box>
         </Box>
 
-        <Box sx={{ flex: 1, overflow: "auto", p: 2 }}>
+        {/* La altura disponible del diálogo delimita el área de desplazamiento de la sábana. */}
+        <Box sx={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", p: 2 }}>
+          {errorNotas && (
+            <Box sx={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 1 }}>
+              <Typography role="alert" color="error">{errorNotas}</Typography>
+              <ButtonMUI onClick={() => void cargarNotas(Boolean(notasData))}>Reintentar</ButtonMUI>
+            </Box>
+          )}
           {loadingNotas ? (
             <Typography color="text.secondary" textAlign="center">
               Cargando notas...
             </Typography>
-          ) : (
+          ) : notasData && periodo && (
             <TablaNotasAdmin
+              idGrado={id_grado}
+              idPeriodo={periodo.id}
+              key={id_grado}
               data={notasData}
+              grado={`${anio}.º ${seccion?.toUpperCase() ?? ""}`}
+              soloLectura={!puedeEditar}
               onReload={() => cargarNotas(true)}
+              onOrientadorGuardado={actualizarOrientador}
             />
           )}
         </Box>
       </Dialog>
 
-      <ModalContainer
-        show={showEdit}
-        onClose={() => setShowEdit(false)}
-        children={
-          <FormularioModal
-            id_to_rel={1}
-            campos={["Nombre", "Apellido", "Cedula"]}
-            id_estudiante={idEstudiante}
-            onSuccess={() => {
-              setShowEdit(false);
-              setShowAlert("actualizar");
-              cargar();
-            }}
-          />
-        }
-        header="Editar estudiante"
-      />
       <OptionsModal
         open={openModal}
         onClose={() => setOpenModal(false)}

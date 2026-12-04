@@ -49,6 +49,11 @@ export async function obtenerPeriodoActivo() {
   return unwrap<PeriodoEscolar>(res);
 }
 
+export async function obtenerPeriodoPorId(idPeriodo: number) {
+  const res = await fetchWithAuth(`${API_URL}/${idPeriodo}`);
+  return unwrap<PeriodoEscolar>(res);
+}
+
 export async function obtenerResumenPeriodo(idPeriodo: number) {
   const res = await fetchWithAuth(`${API_URL}/${idPeriodo}/resumen`);
   return unwrap<PeriodoResumen>(res);

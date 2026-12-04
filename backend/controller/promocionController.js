@@ -20,6 +20,11 @@ export class PromocionController {
       const resultado = PromocionModel.promoverEstudiante(Number(id));
       return res.json(jsonResponse(200, resultado));
     } catch (err) {
+      if (err.message === "REPITENCIA_DE_JUNIO") {
+        return res.status(409).json(jsonResponse(409, {
+          error: "El estudiante repite el año. Su matrícula y sus materias pendientes se trasladan al cerrar el período.",
+        }));
+      }
       if (err.message === "GRADO_SIGUIENTE_NO_EXISTE") {
         return res.status(400).json(
           jsonResponse(400, {

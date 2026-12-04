@@ -1,6 +1,7 @@
 import { all, get } from "../src/db.js";
+import { definitiva, literalDeNota, notaAprobada } from "../../shared/calificaciones.mjs";
+import { materiasQueRepite } from "./cursadoModel.js";
 
-const NOTA_MINIMA = 10;
 const MARCA_APROBADA = "\u2713";
 const CODIGO_PLAN_PLANILLA = "31060";
 
@@ -80,7 +81,10 @@ export class PlanillaModel {
          e.lugar_nacimiento,
          e.entidad_federal AS ef,
          e.sexo,
-         e.fecha_nacimiento
+         e.fecha_nacimiento,
+         (SELECT MAX(reg.id) FROM rel_estudiante_grado reg
+          WHERE reg.id_estudiante = eap.id_estudiante AND reg.id_periodo = eap.id_periodo
+            AND reg.id_grado = eap.id_grado_origen) AS id_rel_estudiante_grado
        FROM estudiante_asignatura_pendiente eap
        INNER JOIN estudiantes e ON e.id = eap.id_estudiante
        INNER JOIN grados g ON g.id = eap.id_grado_origen
@@ -106,8 +110,9 @@ export class PlanillaModel {
       // Cambio: en revision las materias que no fueron a revision quedan aprobadas.
       const notas = {};
       const marcas = this._marcasRevision(
-        estudiante.id_estudiante,
+        estudiante,
         id_periodo,
+        base.grado,
         base.asignaturasPorArea,
         notas,
       );
@@ -161,12 +166,11 @@ export class PlanillaModel {
 
     const totales = this._inicializarTotales();
     const estudiantes = rows.map((estudiante) => {
-      // Cambio: pendientes solo marca las materias activas en la fase.
       const notas = {};
       const marcas = this._marcasPendiente(
         estudiante.id_estudiante,
         id_periodo,
-        base.grado.seccion === "U" ? null : id_grado,
+        base.grado,
         fase,
         base.asignaturasPorArea,
         notas,
@@ -255,66 +259,58 @@ export class PlanillaModel {
     notas = {},
   ) {
     const marcas = {};
-    // Cambio: repitentes solo cursan materias reprobadas; las demas son NC.
-    const materiasRepetidas = this._getMateriasRepetidas(
-      estudiante.id_estudiante,
-      id_periodo,
-    );
+    const materiasRepetidas = materiasQueRepite(estudiante.id_rel_estudiante_grado);
 
     for (const area of AREAS) {
       const asignatura = asignaturasPorArea[area.codigo];
-      if (!asignatura) {
-        marcas[area.codigo] = "";
-        continue;
-      }
+      if (!asignatura) continue;
 
       if (materiasRepetidas && !materiasRepetidas.has(asignatura.id_asignatura)) {
         marcas[area.codigo] = "NC";
         continue;
       }
 
-      const definitiva = this._getDefinitiva(
+      const nota = this._getDefinitiva(
         estudiante.id_rel_estudiante_grado,
         asignatura.id_rel_grado_asignatura,
         id_periodo,
+        area.codigo === "OV",
       );
-      marcas[area.codigo] = this._marcaDesdeDefinitiva(definitiva);
-      // Cambio: la planilla muestra la definitiva en vez de la marca.
-      notas[area.codigo] =
-        definitiva && definitiva.lapsos_con_nota > 0
-          ? String(Number(Number(definitiva.definitiva).toFixed(2)))
-          : marcas[area.codigo];
+      marcas[area.codigo] = this._marcaDesdeNota(nota);
+      notas[area.codigo] = this._formatearNota(nota);
     }
 
     return marcas;
   }
 
   static _marcasRevision(
-    id_estudiante,
+    estudiante,
     id_periodo,
+    gradoOrigen,
     asignaturasPorArea,
     notas = {},
   ) {
     const pendientes = this._getPendientesPorAsignatura(
-      id_estudiante,
+      estudiante.id_estudiante,
       id_periodo,
       "revision",
+      gradoOrigen,
     );
     const marcas = {};
+    const materiasRepetidas = materiasQueRepite(estudiante.id_rel_estudiante_grado);
 
     for (const area of AREAS) {
       const asignatura = asignaturasPorArea[area.codigo];
-      if (!asignatura) {
-        marcas[area.codigo] = "";
-        continue;
-      }
+      if (!asignatura) continue;
 
       const pendiente = pendientes[asignatura.id_asignatura];
-      // Cambio: la materia que no fue a revision no se cursa en este proceso (NC).
-      marcas[area.codigo] = pendiente
-        ? this._marcaDesdePendiente(pendiente)
-        : "NC";
-      if (pendiente) notas[area.codigo] = this._notaDesdePendiente(pendiente);
+      if (materiasRepetidas && !materiasRepetidas.has(asignatura.id_asignatura)) {
+        marcas[area.codigo] = "NC";
+      } else if (pendiente) {
+        const nota = this._notaDesdePendiente(pendiente, area.codigo === "OV");
+        marcas[area.codigo] = this._marcaDesdeNota(nota);
+        notas[area.codigo] = this._formatearNota(nota);
+      }
     }
 
     return marcas;
@@ -323,7 +319,7 @@ export class PlanillaModel {
   static _marcasPendiente(
     id_estudiante,
     id_periodo,
-    id_grado,
+    gradoOrigen,
     fase,
     asignaturasPorArea,
     notas = {},
@@ -332,7 +328,7 @@ export class PlanillaModel {
       id_estudiante,
       id_periodo,
       fase,
-      id_grado,
+      gradoOrigen,
     );
     const marcas = {};
 
@@ -341,11 +337,11 @@ export class PlanillaModel {
       const pendiente = asignatura
         ? pendientes[asignatura.id_asignatura]
         : null;
-      // Cambio: la materia que no esta en esta fase es NC, no una celda vacia.
-      marcas[area.codigo] = pendiente
-        ? this._marcaDesdePendiente(pendiente)
-        : "NC";
-      if (pendiente) notas[area.codigo] = this._notaDesdePendiente(pendiente);
+      if (!pendiente) continue;
+      const nota = this._notaDesdePendiente(pendiente, area.codigo === "OV");
+      const marca = this._marcaDesdeNota(nota);
+      marcas[area.codigo] = marca;
+      notas[area.codigo] = this._formatearNota(nota);
     }
 
     return marcas;
@@ -355,12 +351,10 @@ export class PlanillaModel {
     id_rel_estudiante_grado,
     id_rel_grado_asignatura,
     id_periodo,
+    literal,
   ) {
-    return get(
-      `SELECT
-         AVG(COALESCE(n.nota, 0)) AS definitiva,
-         SUM(CASE WHEN n.nota IS NOT NULL THEN 1 ELSE 0 END) AS lapsos_con_nota,
-         SUM(CASE WHEN n.inasistente = 1 THEN 1 ELSE 0 END) AS lapsos_in
+    const lapsos = all(
+      `SELECT CASE WHEN n.inasistente = 1 THEN 'IN' ELSE n.nota END AS nota
        FROM lapsos l
        LEFT JOIN notas n ON n.id_lapso = l.id
          AND n.id_rel_estudiante_grado = ?
@@ -368,60 +362,22 @@ export class PlanillaModel {
          AND n.id_periodo = ?`,
       [id_rel_estudiante_grado, id_rel_grado_asignatura, id_periodo],
     );
-  }
-
-  static _getMateriasRepetidas(id_estudiante, id_periodo) {
-    const periodo = get(`SELECT nombre FROM periodos_escolares WHERE id = ?`, [
-      id_periodo,
-    ]);
-    if (!periodo) return null;
-
-    const periodoAnterior = get(
-      `SELECT id FROM periodos_escolares WHERE nombre = ?`,
-      [this._nombrePeriodoAnterior(periodo.nombre)],
-    );
-    if (!periodoAnterior) return null;
-
-    const estadoAnterior = get(
-      `SELECT estado FROM estados_estudiante_periodo
-       WHERE id_estudiante = ? AND id_periodo = ?`,
-      [id_estudiante, periodoAnterior.id],
-    );
-    if (estadoAnterior?.estado !== "reprobado") return null;
-
-    const materias = all(
-      `SELECT id_asignatura
-       FROM estudiante_asignatura_pendiente
-       WHERE id_estudiante = ?
-         AND id_periodo = ?
-         AND fase = 'revision'
-         AND aprobada = 0`,
-      [id_estudiante, periodoAnterior.id],
-    );
-
-    return new Set(materias.map((materia) => materia.id_asignatura));
-  }
-
-  static _nombrePeriodoAnterior(nombre) {
-    const partes = String(nombre).split("-");
-    if (partes.length !== 2) return "";
-
-    const inicio = Number.parseInt(partes[0], 10);
-    const fin = Number.parseInt(partes[1], 10);
-    if (Number.isNaN(inicio) || Number.isNaN(fin)) return "";
-
-    return `${inicio - 1}-${fin - 1}`;
+    return definitiva(lapsos.map(({ nota }) => nota), literal, true);
   }
 
   static _getPendientesPorAsignatura(
     id_estudiante,
     id_periodo,
     fase,
-    id_grado_origen = null,
+    gradoOrigen = null,
   ) {
     const params = [id_estudiante, id_periodo, fase];
-    const filtroGrado = id_grado_origen ? `AND id_grado_origen = ?` : "";
-    if (id_grado_origen) params.push(id_grado_origen);
+    // En Materias Pendientes, U reúne las secciones del mismo año de origen.
+    // El filtro conserva el origen si una materia con el mismo ID aparece en otro año.
+    const filtroGrado = gradoOrigen
+      ? `AND id_grado_origen IN (SELECT id FROM grados WHERE anio = ? AND (? = 'U' OR id = ?))`
+      : "";
+    if (gradoOrigen) params.push(gradoOrigen.anio, gradoOrigen.seccion, gradoOrigen.id);
 
     const rows = all(
       `SELECT id_asignatura, nota_obtenida, aprobada, inasistente
@@ -521,33 +477,21 @@ export class PlanillaModel {
       .toLowerCase();
   }
 
-  static _marcaDesdeDefinitiva(definitiva) {
-    // Cambio: IN marcado por el profesor se distingue de la ausencia de nota.
-    if (definitiva?.lapsos_con_nota === 0 && definitiva.lapsos_in > 0) {
-      return "IN";
-    }
-    if (!definitiva || definitiva.lapsos_con_nota === 0) return "I";
-    return definitiva.definitiva >= NOTA_MINIMA ? MARCA_APROBADA : "X";
+  static _marcaDesdeNota(nota) {
+    if (nota === "IN") return "IN";
+    if (nota === null) return "I";
+    return notaAprobada(nota) ? MARCA_APROBADA : "X";
   }
 
-    // Cambio: IN se muestra como "IN" y es distinto de 0; sin nota queda "I".
-  static _notaDesdePendiente(pendiente) {
+  static _notaDesdePendiente(pendiente, literal) {
     if (pendiente.inasistente) return "IN";
-    if (pendiente.nota_obtenida === null || pendiente.nota_obtenida === undefined) {
-      return "I";
-    }
-    return String(Number(pendiente.nota_obtenida));
+    const nota = pendiente.nota_obtenida ?? null;
+    return literal ? literalDeNota(typeof nota === "number" ? Math.round(nota) : nota) : nota;
   }
 
-  static _marcaDesdePendiente(pendiente) {
-    if (pendiente.inasistente) return "I";
-    
-    if (pendiente.nota_obtenida === null || pendiente.nota_obtenida === undefined) {
-      return "I";
-    }
-    return pendiente.aprobada || pendiente.nota_obtenida >= NOTA_MINIMA
-      ? MARCA_APROBADA
-      : "X";
+  static _formatearNota(nota) {
+    if (typeof nota === "number") return String(Math.round(nota)).padStart(2, "0");
+    return nota ?? "I";
   }
 
   static _inicializarTotales() {
@@ -566,8 +510,11 @@ export class PlanillaModel {
   static _sumarTotales(totales, marcas) {
     for (const area of AREAS) {
       const marca = marcas[area.codigo];
+      // Los asteriscos de áreas ajenas a la evaluación quedan fuera de los totales.
+      if (marca === undefined) continue;
 
-      if (marca === "" || marca === "NC") {
+      if (marca === "NC") {
+        totales[area.codigo].inscritos += 1;
         totales[area.codigo].noCursantes += 1;
         continue;
       }

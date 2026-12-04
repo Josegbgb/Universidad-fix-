@@ -1,11 +1,6 @@
 import { RevisionModel } from "../models/revisionModel.js";
+import { TelegramService } from "../services/telegramService.js";
 import { jsonResponse } from "../lib/jsonResponse.js";
-
-// Cambio: acepta "IN" (inasistente) además de números.
-function normalizarNota(nota) {
-  if (typeof nota === "string" && nota.trim().toUpperCase() === "IN") return "IN";
-  return Number(nota);
-}
 
 const ERRORES_400 = [
   "NOTA_REQUERIDA",
@@ -50,8 +45,9 @@ export class RevisionController {
       // Cambio: revision registra notas sin cerrar ni mover estudiantes.
       const data = RevisionModel.registrarNotaRevision({
         id_pendiente: Number(id_pendiente),
-        nota: normalizarNota(nota),
+        nota,
       });
+      TelegramService.notificarNotaDeFase(Number(id_pendiente));
       return res.json(jsonResponse(200, data));
     } catch (error) {
       return RevisionController._error(res, error);
@@ -80,8 +76,9 @@ export class RevisionController {
       const data = RevisionModel.registrarNotaRevisionProfesor({
         userId: req.user.id,
         id_pendiente: Number(id_pendiente),
-        nota: normalizarNota(nota),
+        nota,
       });
+      TelegramService.notificarNotaDeFase(Number(id_pendiente));
       return res.json(jsonResponse(200, data));
     } catch (error) {
       return RevisionController._error(res, error);

@@ -6,10 +6,18 @@ import IconButton from "@mui/material/IconButton";
 import Select from "@mui/material/Select";
 import MenuItem from "@mui/material/MenuItem";
 import FormControl from "@mui/material/FormControl";
+import { Box, Stack, Typography } from "@mui/material";
 
 import OutlinedInput from "@mui/material/OutlinedInput";
 
 import { Edit, Save, Close } from "@mui/icons-material";
+
+const estiloAsignatura = {
+  height: "auto",
+  minHeight: 24,
+  maxWidth: "100%",
+  "& .MuiChip-label": { whiteSpace: "normal", overflowWrap: "anywhere", py: 0.25 },
+};
 
 interface InfoProfesorProps {
   nombre: string;
@@ -128,16 +136,11 @@ export function InfoProfesor({
 
   return (
     <Paper
-      elevation={3}
+      variant="outlined"
       sx={{
-        width: "90%",
-        maxWidth: 1200,
-        margin: "20px auto",
+        width: "100%",
         padding: 3,
         borderRadius: 3,
-        border: "1px solid #e5e7eb",
-        backgroundColor: "inherit",
-        color: "inherit",
       }}
     >
       <div
@@ -169,12 +172,11 @@ export function InfoProfesor({
         </div>
       </div>
 
-      {/* GRID */}
-      <div
-        style={{
+      <Box
+        sx={{
           display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
-          gap: "20px",
+          gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 180px), 1fr))",
+          gap: 2.5,
         }}
       >
         <CampoEditable
@@ -207,7 +209,6 @@ export function InfoProfesor({
           editando={editando}
           onChange={(v) => handleChange("correo", v)}
           error={fieldErrors.correo}
-          minWidth={200}
         />
 
         <CampoEditable
@@ -216,7 +217,6 @@ export function InfoProfesor({
           editando={editando}
           onChange={(v) => handleChange("telefono", v)}
           error={fieldErrors.telefono}
-          minWidth={160}
         />
 
         {direccion && (
@@ -228,88 +228,54 @@ export function InfoProfesor({
             error={fieldErrors.direccion}
           />
         )}
+      </Box>
 
-        {/* ✅ ASIGNATURAS EDITABLES */}
-        {!hideAsignaturas && (
-          <div style={{ minWidth: 260, flex: 1 }}>
-            <div
-              style={{
-                fontSize: 13,
-                opacity: 0.7,
-                marginBottom: 6,
-              }}
-            >
-              Asignaturas que puede impartir
-            </div>
+      {/* Las asignaturas ocupan una fila completa y se ajustan al ancho de la ficha. */}
+      {!hideAsignaturas && (
+        <Box
+          component="section"
+          aria-labelledby="profesor-asignaturas-habilitadas"
+          sx={{ mt: 2.5, pt: 2, borderTop: 1, borderColor: "divider", minWidth: 0 }}
+        >
+          <Typography id="profesor-asignaturas-habilitadas" variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+            Asignaturas que puede impartir
+          </Typography>
 
-            {!editando ? (
-              // 🔒 MODO LECTURA
-              <div
-                style={{
-                  display: "flex",
-                  flexWrap: "wrap",
-                  gap: 8,
-                  maxHeight: 120,
-                  overflowY: "auto",
-                  paddingRight: 4,
-                }}
-              >
-                {asignaturas.length === 0 ? (
-                  <span style={{ opacity: 0.6 }}>
-                    Sin asignaturas registradas
-                  </span>
-                ) : (
-                  asignaturas.map((a) => (
-                    <Chip
-                      key={a.id}
-                      label={a.nombre}
-                      size="small"
-                      sx={{
-                        backgroundColor: "#1f2937",
-                        color: "#e5e7eb",
-                      }}
-                    />
-                  ))
+          {!editando ? (
+            <Stack direction="row" flexWrap="wrap" gap={1}>
+              {asignaturas.length === 0 ? (
+                <Typography variant="body2" color="text.secondary">Sin asignaturas registradas</Typography>
+              ) : (
+                asignaturas.map((a) => (
+                  <Chip key={a.id} label={a.nombre} size="small" variant="outlined" sx={estiloAsignatura} />
+                ))
+              )}
+            </Stack>
+          ) : (
+            <FormControl fullWidth size="small">
+              <Select
+                labelId="profesor-asignaturas-habilitadas"
+                multiple
+                value={form.asignaturasIds ?? []}
+                onChange={(e) => handleChange("asignaturasIds", e.target.value as number[])}
+                input={<OutlinedInput />}
+                renderValue={(selected) => (
+                  <Stack direction="row" flexWrap="wrap" gap={0.5}>
+                    {(selected as number[]).map((id) => {
+                      const materia = asignaturasDisponibles.find((a) => a.id === id);
+                      return <Chip key={id} label={materia?.nombre ?? id} size="small" sx={estiloAsignatura} />;
+                    })}
+                  </Stack>
                 )}
-              </div>
-            ) : (
-              // ✏️ MODO EDICIÓN
-              <FormControl fullWidth size="small">
-                <Select
-                  multiple
-                  value={form.asignaturasIds ?? []}
-                  onChange={(e) =>
-                    handleChange("asignaturasIds", e.target.value as number[])
-                  }
-                  input={<OutlinedInput />}
-                  renderValue={(selected) => (
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
-                      {(selected as number[]).map((id) => {
-                        const mat = asignaturasDisponibles.find(
-                          (a) => a.id === id,
-                        );
-                        return (
-                          <Chip
-                            key={id}
-                            label={mat?.nombre ?? id}
-                            size="small"
-                          />
-                        );
-                      })}
-                    </div>
-                  )}
-                >
-                  {(asignaturasDisponibles ?? []).map((a) => (
-                    <MenuItem key={a.id} value={a.id}>
-                      {a.nombre}
-                    </MenuItem>
-                  ))}
-                </Select>
-              </FormControl>
-            )}
-          </div>
-        )}
-      </div>
+              >
+                {asignaturasDisponibles.map((a) => (
+                  <MenuItem key={a.id} value={a.id}>{a.nombre}</MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+          )}
+        </Box>
+      )}
 
       {showError && (
         <>
@@ -329,17 +295,15 @@ function CampoEditable({
   editando,
   onChange,
   error,
-  minWidth = 160,
 }: {
   label: string;
   value: any;
   editando: boolean;
   onChange?: (value: any) => void;
   error?: string;
-  minWidth?: number; // 👈
 }) {
   return (
-    <div style={{ minWidth }}>
+    <Box sx={{ minWidth: 0 }}>
       <div
         style={{
           fontSize: 13,
@@ -351,7 +315,7 @@ function CampoEditable({
       </div>
 
       {!editando ? (
-        <div style={{ fontSize: 15, fontWeight: 500 }}>{value}</div>
+        <Typography sx={{ fontSize: 15, fontWeight: 500, overflowWrap: "anywhere" }}>{value}</Typography>
       ) : (
         <TextField
           size="small"
@@ -362,6 +326,6 @@ function CampoEditable({
           helperText={error}
         />
       )}
-    </div>
+    </Box>
   );
 }

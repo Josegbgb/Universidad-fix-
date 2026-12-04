@@ -37,3 +37,28 @@ profesorNotaRoutes.get(
   authorize(["admin"]),
   ProfesorDashboardController.getNotasByGrado,
 );
+// La sábana reúne el padrón, sus calificaciones y los docentes asignados a cada área.
+profesorNotaRoutes.get(
+  "/admin/sabana/grado/:id_grado",
+  authenticate,
+  authorize(["admin"]),
+  ProfesorDashboardController.getSabanaByGrado,
+);
+profesorNotaRoutes.get(
+  "/admin/boletines/grado/:id_grado",
+  authenticate,
+  authorize(["admin"]),
+  ProfesorDashboardController.getBoletines,
+);
+profesorNotaRoutes.get(
+  "/admin/sabana/grado/:id_grado/orientador",
+  authenticate,
+  authorize(["admin"]),
+  ProfesorDashboardController.getOrientador,
+);
+profesorNotaRoutes.patch(
+  "/admin/sabana/grado/:id_grado/orientador",
+  authenticate,
+  authorize(["admin"]),
+  ProfesorDashboardController.asignarOrientador,
+);

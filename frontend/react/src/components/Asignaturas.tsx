@@ -10,7 +10,6 @@ import estilos from "../styles/grados.module.css";
 
 import { SortableTable } from "./ui/Table";
 import { FormularioModal } from "./FormularioModal.tsx";
-import { EliminarEstudiante } from "./svg.tsx";
 
 import { AlertDemo } from "./Alert.tsx";
 import type {
@@ -31,6 +30,10 @@ import CardContent from "@mui/material/CardContent";
 import Typography from "@mui/material/Typography";
 import { OptionsModal } from "./ui/BasicModal.tsx";
 import Box from "@mui/material/Box";
+import IconButton from "@mui/material/IconButton";
+import Tooltip from "@mui/material/Tooltip";
+import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
+import PersonRemoveOutlinedIcon from "@mui/icons-material/PersonRemoveOutlined";
 
 interface RelacionGradoAsignatura {
   relacion_asignatura_profesor_id: number | null;
@@ -137,7 +140,7 @@ export function Asignaturas() {
         }}
       >
         <Typography variant="h5" fontWeight="bold" sx={{ flexGrow: 1 }}>
-          Gestión de asignarutas por año y sección
+          Gestión de asignaturas por año y sección
         </Typography>
       </Box>
       <div id={estilos.container_asignaturas}>
@@ -147,11 +150,7 @@ export function Asignaturas() {
           );
 
           return (
-            //
-            ///
-            //
-            ///
-            <Card sx={{ width: "100%" }}>
+            <Card key={anioSeccion} sx={{ width: "100%", minWidth: 0 }}>
               <CardContent>
                 <Typography variant="h5" component="div" align="center">
                   {anioSeccion}
@@ -165,57 +164,34 @@ export function Asignaturas() {
                   <div className={estilos.table_container}>
                     <SortableTable
                       columns={columnas}
+                      responsive
                       rows={asignaturasValidas.map((item) => ({
                         ...item,
-                        asignatura: (
-                          <div
-                            style={{
-                              display: "flex",
-                              alignItems: "center",
-                              justifyContent: "flex-start",
-                              gap: "6px",
-                            }}
-                          >
-                            <ButtonMUI
-                              onClick={() => setItemEliminarAsignatura(item)}
-                            >
-                              <EliminarEstudiante />
-                            </ButtonMUI>
-                            {item.asignatura}
-                          </div>
-                        ),
                         relacion_id: (
-                          <div
-                            style={{
-                              display: "flex",
-                              justifyContent: "center",
-                              alignItems: "center",
-                            }}
-                            className={estilos.table_actions}
-                          >
+                          // Las acciones quedan en su propia columna y el nombre se ordena como texto.
+                          <Box sx={{ display: "flex", justifyContent: "center", alignItems: "center", gap: 0.5 }}>
                             {item.profesor_asignado === "Sin Asignar" ? (
                               <ButtonMUI
                                 variant="outlined"
                                 color="success"
-                                style={{ fontSize: "11px" }}
-                                onClick={() => {
-                                  setItemAsignarProfesor(item);
-                                }}
+                                size="small"
+                                onClick={() => setItemAsignarProfesor(item)}
                               >
                                 Asignar
                               </ButtonMUI>
                             ) : (
-                              <ButtonMUI
-                                variant="outlined"
-                                color="error"
-                                onClick={() => {
-                                  setItemEliminarProfesor(item);
-                                }}
-                              >
-                                <EliminarEstudiante />
-                              </ButtonMUI>
+                              <Tooltip title="Quitar profesor asignado">
+                                <IconButton size="small" aria-label="Quitar profesor asignado" onClick={() => setItemEliminarProfesor(item)}>
+                                  <PersonRemoveOutlinedIcon fontSize="small" />
+                                </IconButton>
+                              </Tooltip>
                             )}
-                          </div>
+                            <Tooltip title="Quitar asignatura del año">
+                              <IconButton size="small" color="error" aria-label="Quitar asignatura del año" onClick={() => setItemEliminarAsignatura(item)}>
+                                <DeleteOutlineIcon fontSize="small" />
+                              </IconButton>
+                            </Tooltip>
+                          </Box>
                         ),
                       }))}
                     />

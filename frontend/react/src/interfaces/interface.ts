@@ -1,8 +1,10 @@
+import type { Documento, TipoDocumento } from "@documentos";
+
 export interface Estudiantes {
   id: number;
   nombre: string;
   apellido: string;
-  cedula: number;
+  cedula: Documento;
   correo: string;
   telefono: string;
   // Cambio: datos oficiales usados por la planilla 31060.
@@ -34,7 +36,8 @@ export interface Representantes {
 export interface EstudianteCreate {
   nombre: string;
   apellido: string;
-  cedula: number;
+  cedula: Documento;
+  tipo_documento?: TipoDocumento;
   correo?: string;
   telefono?: string;
   // Cambio: permite crear y editar datos oficiales de nacimiento.
@@ -47,6 +50,7 @@ export interface Grados {
   id: number;
   anio: number;
   seccion: string;
+  activo?: number;
 }
 export interface Profesores {
   id: number;

@@ -7,6 +7,7 @@ import {
 } from "../schemas/estudianteSchema.js";
 import { UserModel } from "../models/userModels.js";
 import { all, run, get } from "../src/db.js"; // Cambio: RestoreStudent usa all().
+import { separarDocumento } from "../../shared/documentos.mjs";
 export class EstudiantesController {
   //
   ////Obtener estudiantes
@@ -70,10 +71,10 @@ export class EstudiantesController {
       if (estudianteExistente && estudianteExistente.deleted_at === null) {
         return res
           .status(409)
-          .json({ message: "Ya existe un estudiante con esa cédula" });
+          .json({ message: "Ya existe un estudiante con ese documento" });
       }
 
-      const tempPassword = String(cedula);
+      const tempPassword = separarDocumento(cedula).numero;
 
       // ✅ 2. Verificar email antes de crear usuario
       const userExistente = await UserModel.findByEmail(correo);
@@ -127,10 +128,10 @@ export class EstudiantesController {
       console.log("🔥 ERROR REAL:", error.message);
 
       // ✅ mismos mapeos que profesores
-      if (error.message.includes("CEDULA_DUPLICADA_GLOBAL")) {
+      if (error.message.startsWith("CEDULA_DUPLICADA")) {
         return res
           .status(409)
-          .json({ message: "La cédula ya está registrada" });
+          .json({ message: "El documento ya está registrado" });
       }
 
       if (error.message.includes("USER_EMAIL_DUPLICADO")) {
@@ -354,10 +355,10 @@ export class EstudiantesController {
       console.log("🔥 ERROR REAL:", error.message);
 
       // ✅ mismos mapeos que profesores
-      if (error.message.includes("CEDULA_DUPLICADA_GLOBAL")) {
+      if (error.message.startsWith("CEDULA_DUPLICADA")) {
         return res
           .status(409)
-          .json({ message: "La cédula ya está registrada" });
+          .json({ message: "El documento ya está registrado" });
       }
 
       if (error.message.includes("USER_EMAIL_DUPLICADO")) {

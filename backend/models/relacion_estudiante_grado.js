@@ -37,6 +37,27 @@ export class RelacionEstudianteGradoModel {
 
     return all(sql, [anio, seccion]);
   }
+
+  static getMatriculaPorGrado(idGrado, idPeriodo, incluirRetiros = false) {
+    // El cierre desactiva las matrículas. Se conserva la última de cada estudiante en el grado.
+    return all(
+      `SELECT MAX(reg.id) AS id, e.id AS id_estudiante, g.id AS id_grado,
+              e.nombre, e.apellido, e.cedula, e.telefono, e.correo,
+              e.lugar_nacimiento, e.entidad_federal, e.sexo, e.fecha_nacimiento, reg.lapso_retiro,
+              g.anio AS año, g.seccion
+       FROM rel_estudiante_grado reg
+       JOIN estudiantes e ON e.id = reg.id_estudiante
+       JOIN grados g ON g.id = reg.id_grado
+       JOIN periodos_escolares p ON p.id = reg.id_periodo
+       WHERE reg.id_grado = ? AND reg.id_periodo = ?
+         AND (p.cerrado = 1 OR (reg.activo = 1 AND reg.deleted_at IS NULL
+           AND e.deleted_at IS NULL AND e.egresado = 0)
+           OR (? = 1 AND reg.activo = 0 AND reg.lapso_retiro IS NOT NULL))
+       GROUP BY e.id
+       ORDER BY e.apellido COLLATE NOCASE, e.nombre COLLATE NOCASE, e.id`,
+      [idGrado, idPeriodo, Number(incluirRetiros)],
+    );
+  }
   // Cambio: la relacion nueva queda asociada al periodo activo.
   static createRelacion({ id_estudiante, id_grado }) {
     const periodo = get(
@@ -70,16 +91,18 @@ export class RelacionEstudianteGradoModel {
   }
   //
   //
-  static deleteRelacion({ id_estudiante }) {
-    // Cambio: solo desactiva la relacion del periodo activo.
+  static deleteRelacion({ id_estudiante, id_grado = null, id_periodo = null, lapso = null }) {
+    // Registra el lapso declarado para distinguir un retiro del cierre o un traslado.
     const sql = `
     UPDATE rel_estudiante_grado
-    SET activo = 0, deleted_at = CURRENT_TIMESTAMP
-    WHERE id_estudiante = ?
-    AND id_periodo = (SELECT id FROM periodos_escolares WHERE activo = 1 LIMIT 1)
+    SET activo = 0, deleted_at = CURRENT_TIMESTAMP, lapso_retiro = @lapso
+    WHERE id_estudiante = @id_estudiante
+    AND (@id_grado IS NULL OR id_grado = @id_grado)
+    AND (@id_periodo IS NULL OR id_periodo = @id_periodo)
+    AND id_periodo = (SELECT id FROM periodos_escolares WHERE activo = 1 AND cerrado = 0 LIMIT 1)
     AND activo = 1 AND deleted_at IS NULL
   `;
-    const result = run(sql, [id_estudiante]);
+    const result = run(sql, { id_estudiante, id_grado, id_periodo, lapso });
     return result.changes > 0;
   }
 
@@ -90,9 +113,14 @@ export class RelacionEstudianteGradoModel {
     const { id_estudiante, id_grado } = input;
 
     // 🔹 obtener relación actual
-    const actual = get(`SELECT * FROM rel_estudiante_grado WHERE id = ?`, [id]);
+    const actual = get(
+      `SELECT reg.*, p.cerrado FROM rel_estudiante_grado reg
+       JOIN periodos_escolares p ON p.id = reg.id_periodo WHERE reg.id = ?`,
+      [id],
+    );
 
     if (!actual) return false;
+    if (actual.cerrado) throw new Error("El período cerrado es de solo lectura.");
 
     // 🔹 obtener grado actual y nuevo
     const gradoActual = get(`SELECT * FROM grados WHERE id = ?`, [

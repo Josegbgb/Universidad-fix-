@@ -1,7 +1,6 @@
 export async function obtenerMisNotas() {
   try {
     const token = localStorage.getItem("token");
-    console.log(token);
     const res = await fetch("http://localhost:1234/estudiantes/mis-notas", {
       headers: {
         Authorization: `Bearer ${token}`,

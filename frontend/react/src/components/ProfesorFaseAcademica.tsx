@@ -17,6 +17,8 @@ import TableCell from "@mui/material/TableCell";
 import TableHead from "@mui/material/TableHead";
 import TableRow from "@mui/material/TableRow";
 import TextField from "@mui/material/TextField";
+import { esOrientacion, leerNota, literalDeNota, notaLapso } from "@calificaciones";
+import { formatearDocumento } from "@documentos";
 import Typography from "@mui/material/Typography";
 import type { PlanillaFasePendiente } from "@/api/planilla";
 import { obtenerPeriodos, type PeriodoEscolar } from "@/api/periodos";
@@ -167,9 +169,10 @@ export default function ProfesorFaseAcademica({
     setMensaje("");
     setError("");
     try {
-      const nota: number | "IN" = value.trim().toUpperCase() === "IN" ? "IN" : Number(value);
-      if (nota !== "IN" && (Number.isNaN(nota) || nota < 0 || nota > 20)) {
-        setError("Valor inválido. Debe ser un número entre 0 y 20, o IN");
+      const literal = esOrientacion(materia.asignatura);
+      const nota = leerNota(value, literal);
+      if (nota === null) {
+        setError(literal ? "Registra A, B, C, D, E o IN." : "Registra una nota de 0 a 20 o IN.");
         return;
       }
       if (mode === "revision") {
@@ -304,7 +307,7 @@ export default function ProfesorFaseAcademica({
               <TableCell>
                 {estudiante.apellido} {estudiante.nombre}
               </TableCell>
-              <TableCell>{estudiante.cedula}</TableCell>
+              <TableCell>{formatearDocumento(estudiante.cedula)}</TableCell>
               <TableCell>
                 <Stack spacing={1}>
                   <Chip size="small" label={estudiante.estado ?? "Por evaluar"} />
@@ -320,12 +323,12 @@ export default function ProfesorFaseAcademica({
                         label={`${materia.asignatura}: ${
                           materia.inasistente
                             ? "IN"
-                            : (materia.nota_obtenida ?? "Sin nota")
+                            : ((esOrientacion(materia.asignatura) ? literalDeNota(materia.nota_obtenida) : notaLapso(materia.nota_obtenida)) ?? "Sin nota")
                         }`}
                       />
                       <TextField
                         size="small"
-                        label="Nota o IN"
+                        label={esOrientacion(materia.asignatura) ? "Letra o IN" : "Nota o IN"}
                         value={notas[materia.id] ?? ""}
                         disabled={loading}
                         onChange={(event) =>

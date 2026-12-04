@@ -1,11 +1,6 @@
 import { PendienteModel } from "../models/pendienteModel.js";
+import { TelegramService } from "../services/telegramService.js";
 import { jsonResponse } from "../lib/jsonResponse.js";
-
-// Cambio: acepta "IN" (inasistente) además de números.
-function normalizarNota(nota) {
-  if (typeof nota === "string" && nota.trim().toUpperCase() === "IN") return "IN";
-  return Number(nota);
-}
 
 const ERRORES_400 = [
   "FASE_INVALIDA",
@@ -60,9 +55,10 @@ export class PendienteController {
       // Cambio: la fase del body valida que se actualice el momento correcto.
       const data = PendienteModel.registrarNota({
         id_pendiente: Number(id_pendiente),
-        nota: normalizarNota(nota),
+        nota,
         fase,
       });
+      TelegramService.notificarNotaDeFase(Number(id_pendiente));
       return res.json(jsonResponse(200, data));
     } catch (error) {
       return PendienteController._error(res, error);
@@ -93,9 +89,10 @@ export class PendienteController {
       const data = PendienteModel.registrarNotaProfesor({
         userId: req.user.id,
         id_pendiente: Number(id_pendiente),
-        nota: normalizarNota(nota),
+        nota,
         fase,
       });
+      TelegramService.notificarNotaDeFase(Number(id_pendiente));
       return res.json(jsonResponse(200, data));
     } catch (error) {
       return PendienteController._error(res, error);
@@ -116,7 +113,8 @@ export class PendienteController {
   static cerrarFasePendiente(req, res) {
     try {
       const { id_periodo, fase } = req.params;
-      const data = PendienteModel.cerrarFasePendiente(Number(id_periodo), fase);
+      const id = Number(id_periodo);
+      const data = TelegramService.conAvisosDeFase(id, () => PendienteModel.cerrarFasePendiente(id, fase));
       return res.json(jsonResponse(200, data));
     } catch (error) {
       return PendienteController._error(res, error);

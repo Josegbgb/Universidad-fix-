@@ -4,10 +4,9 @@ import {
   deshabilitarGrado,
   eliminarGrado,
   habilitarGrado,
-  obtenerGrados,
   obtenerGradosDeshabilitados,
 } from "../api/grados.ts";
-import { Routes, Route, Link } from "react-router-dom";
+import { Routes, Route, Link, useSearchParams } from "react-router-dom";
 import Grado from "./Grado.tsx";
 import { eliminarProfesor, obtenerProfesores } from "@/api/profesores.ts";
 import type { Grados, Profesores } from "../interfaces/interface.ts";
@@ -21,9 +20,11 @@ import Card from "@mui/material/Card";
 import CardContent from "@mui/material/CardContent";
 import Typography from "@mui/material/Typography";
 import CardActionArea from "@mui/material/CardActionArea";
+import Chip from "@mui/material/Chip";
 import { FormularioModal } from "./FormularioModal.tsx";
 import { OptionsModal } from "./ui/BasicModal.tsx";
 import BlockIcon from "@mui/icons-material/Block";
+import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import RestoreIcon from "@mui/icons-material/Restore";
 import VisibilityOffIcon from "@mui/icons-material/VisibilityOff";
 import IconButton from "@mui/material/IconButton";
@@ -34,31 +35,16 @@ import AssignmentIcon from "@mui/icons-material/Assignment";
 import GroupsIcon from "@mui/icons-material/Groups";
 import SchoolIcon from "@mui/icons-material/School";
 import { alpha } from "@mui/material/styles";
-import AcademicProcess from "./AcademicProcess.tsx";
-//
-//
-function esGrado(value: unknown): value is Grados {
-  if (!value || typeof value !== "object") return false;
-  const grado = value as Partial<Grados>;
-  return (
-    typeof grado.id === "number" &&
-    typeof grado.anio === "number" &&
-    typeof grado.seccion === "string"
-  );
-}
+import AcademicProcess, { type ContextoAcademico } from "./AcademicProcess.tsx";
 
 export function GradosList() {
-  const [grados, setGrados] = useState<Grados[]>([]);
+  const [parametros, setParametros] = useSearchParams();
+  const periodoConsultado = Number(parametros.get("periodo")) || undefined;
   const [showModal, setshowModal] = useState<number | null | string>(null);
   const [selectedCard, setSelectedCard] = React.useState(0);
   const [errorMsg, setErrorMsg] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
 
-  async function cargar() {
-    const data = await obtenerGrados();
-    setGrados(data);
-    setRefreshKey((k) => k + 1);
-  }
   // Cambio: grados deshabilitados
   const [deshabilitados, setDeshabilitados] = useState<Grados[]>([]);
   const [errorDeshab, setErrorDeshab] = useState("");
@@ -73,20 +59,15 @@ export function GradosList() {
       await habilitarGrado(id);
       setDeshabilitados((prev) => prev.filter((g) => g.id !== id));
       setErrorDeshab("");
-      await cargar();
+      setRefreshKey((k) => k + 1);
     } catch (error: any) {
       setErrorDeshab(error.message);
     }
   }
-  useEffect(() => {
-    cargar();
-  }, []);
-
-  // Cambio: las secciones U pertenecen al flujo de revision/pendientes, no a Grados.
-  const gradosVisibles = grados.filter((grado) => grado.seccion !== "U");
-
-  return (
-    <section>
+  function renderGestion({ periodo }: ContextoAcademico) {
+    const soloLectura = periodo ? Boolean(periodo.cerrado || !periodo.activo) : Boolean(periodoConsultado);
+    return (
+      <>
       {/* ===== TOOLBAR MEJORADA ===== */}
       <Box
         sx={{
@@ -104,6 +85,7 @@ export function GradosList() {
           Gestión de Grados
         </Typography>
 
+        {!soloLectura && <>
         <Link to={"template"} style={{ textDecoration: "none" }}>
           <ButtonMUI
             size="medium"
@@ -153,11 +135,12 @@ export function GradosList() {
         >
           + Agregar grado
         </ButtonMUI>
+        </>}
       </Box>
 
       {/* ===== MODAL AGREGAR ===== */}
       <OptionsModal
-        open={showModal === "agregar"}
+        open={!soloLectura && showModal === "agregar"}
         onClose={() => setshowModal(null)}
         width={"auto"}
         title="Agregar nuevo grado"
@@ -180,11 +163,9 @@ export function GradosList() {
             <FormularioModal
               campos={["Año", "Seccion"]}
               mode="grado"
-              onSuccess={(nuevoGrado) => {
+              onSuccess={() => {
                 setshowModal(null);
-                cargar();
-                // Cambio: solo actualiza optimista si el modal retorna un grado valido.
-                if (esGrado(nuevoGrado)) setGrados([...grados, nuevoGrado]);
+                setRefreshKey((k) => k + 1);
               }}
               id_to_rel={0}
             />
@@ -193,7 +174,7 @@ export function GradosList() {
       />
 
       <OptionsModal
-        open={showModal === "deshabilitados"}
+        open={!soloLectura && showModal === "deshabilitados"}
         onClose={() => setshowModal(null)}
         title="Grados deshabilitados"
         content={
@@ -234,8 +215,18 @@ export function GradosList() {
           </Box>
         }
       />
+      </>
+    );
+  }
 
-      <AcademicProcess mode="finalizacion" hideTitle allowPeriodCreation refreshKey={refreshKey}>
+  function renderListado({ periodo, grados: gradosVisibles, cargandoGrados, errorGrados }: ContextoAcademico) {
+    if (errorGrados) return <Typography role="alert" color="error">{errorGrados}</Typography>;
+    if (cargandoGrados || (periodoConsultado && !periodo)) {
+      return <Typography color="text.secondary">Cargando grados del período…</Typography>;
+    }
+    const soloLectura = Boolean(periodo && (periodo.cerrado || !periodo.activo));
+    return (
+      <>
       {/* ===== CONTADOR DE GRADOS ===== */}
       <Box
         sx={{
@@ -270,8 +261,9 @@ export function GradosList() {
         >
           <SchoolIcon sx={{ fontSize: 64, opacity: 0.3, mb: 2 }} />
           <Typography variant="h6" color="text.secondary" gutterBottom>
-            No hay grados registrados
+            {soloLectura ? "No hay grados con estudiantes en este período" : "No hay grados registrados"}
           </Typography>
+          {!soloLectura && <>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
             Comienza agregando tu primer grado
           </Typography>
@@ -282,6 +274,7 @@ export function GradosList() {
           >
             Agregar grado
           </ButtonMUI>
+          </>}
         </Box>
       ) : (
         <Box
@@ -293,149 +286,140 @@ export function GradosList() {
         >
           {gradosVisibles.map((elemento, index) => (
             <React.Fragment key={elemento.id}>
-              <Link
-                to={`grado?anio=${elemento.anio}&seccion=${elemento.seccion}&id=${elemento.id}`}
-                style={{ textDecoration: "none" }}
-              >
-                <Card
-                  sx={{
-                    height: "100%",
-                    borderRadius: 2.5,
-                    border: "1px solid",
-                    borderColor:
-                      selectedCard === index ? "primary.main" : "divider",
-                    transition: "all 0.25s ease",
-                    position: "relative",
+              <Card
+                sx={{
+                  height: "100%",
+                  display: "flex",
+                  flexDirection: "column",
+                  borderRadius: 2.5,
+                  border: "1px solid",
+                  borderColor:
+                    selectedCard === index ? "primary.main" : "divider",
+                  transition: "all 0.25s ease",
+                  position: "relative",
 
-                    "&:hover": {
-                      transform: "translateY(-4px)",
-                      boxShadow: 4,
-                      borderColor: "primary.main",
-                    },
-                  }}
+                  "&:hover": {
+                    transform: "translateY(-4px)",
+                    boxShadow: 4,
+                    borderColor: "primary.main",
+                  },
+                }}
+              >
+                <CardActionArea
+                  component={Link}
+                  to={`grado?${new URLSearchParams({
+                    anio: String(elemento.anio), seccion: elemento.seccion, id: String(elemento.id),
+                    ...(periodo ? { periodo: String(periodo.id) } : {}),
+                  })}`}
+                  onClick={() => setSelectedCard(index)}
+                  sx={{ flex: 1, textDecoration: "none" }}
                 >
-                  <CardActionArea
-                    onClick={() => setSelectedCard(index)}
-                    sx={{ height: "100%" }}
+                  <CardContent
+                    sx={{
+                      display: "flex",
+                      flexDirection: "column",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      gap: 1.2,
+                      py: 3,
+                    }}
                   >
-                    <CardContent
+                    {/* AÑO */}
+                    <Typography
+                      variant="h2"
+                      fontWeight="bold"
+                      color="primary"
+                      lineHeight={1}
+                    >
+                      {elemento.anio}
+                    </Typography>
+
+                    <Typography
+                      variant="caption"
+                      sx={{ opacity: 0.6, letterSpacing: 1 }}
+                    >
+                      AÑO
+                    </Typography>
+
+                    {/* SECCIÓN MEJORADA 🔥 */}
+                    <Box
                       sx={{
+                        mt: 1,
+                        width: "100%",
+                        bgcolor: "primary.main",
+                        color: "white",
+                        borderRadius: 2,
+                        py: 0.8,
                         display: "flex",
-                        flexDirection: "column",
-                        alignItems: "center",
                         justifyContent: "center",
-                        gap: 1.2,
-                        py: 3,
+                        alignItems: "center",
+                        fontWeight: "bold",
+                        fontSize: "14px",
+                        boxShadow: 2,
                       }}
                     >
-                      {/* AÑO */}
-                      <Typography
-                        variant="h2"
-                        fontWeight="bold"
-                        color="primary"
-                        lineHeight={1}
-                      >
-                        {elemento.anio}
-                      </Typography>
+                      Sección {elemento.seccion.toUpperCase()}
+                    </Box>
 
-                      <Typography
-                        variant="caption"
-                        sx={{ opacity: 0.6, letterSpacing: 1 }}
-                      >
-                        AÑO
-                      </Typography>
+                    {elemento.activo === 0 && <Chip size="small" label="Deshabilitado" />}
+                  </CardContent>
+                </CardActionArea>
+                {/* Las acciones de gestión quedan fuera del enlace que abre el grado. */}
+                {!soloLectura && <Box sx={{ display: "flex", justifyContent: "center", gap: 1.5, pb: 2 }}>
+                    <ButtonMUI
+                      onClick={() => {
+                        setErrorMsg("");
+                        setshowModal(`deshabilitar-${elemento.id}`);
+                      }}
+                      size="small"
+                      title="Deshabilitar grado"
+                      sx={{
+                        minWidth: 0,
+                        width: 34,
+                        height: 34,
+                        borderRadius: "50%",
+                        backgroundColor: "#ed6c02",
+                        color: "white",
+                        "&:hover": {
+                          backgroundColor: "#e65100",
+                          transform: "scale(1.1)",
+                        },
+                        transition: "all 0.2s",
+                      }}
+                    >
+                      <BlockIcon fontSize="small" />
+                    </ButtonMUI>
 
-                      {/* SECCIÓN MEJORADA 🔥 */}
-                      <Box
-                        sx={{
-                          mt: 1,
-                          width: "100%",
-                          bgcolor: "primary.main",
-                          color: "white",
-                          borderRadius: 2,
-                          py: 0.8,
-                          display: "flex",
-                          justifyContent: "center",
-                          alignItems: "center",
-                          fontWeight: "bold",
-                          fontSize: "14px",
-                          boxShadow: 2,
-                        }}
-                      >
-                        Sección {elemento.seccion.toUpperCase()}
-                      </Box>
-
-                      {/* BOTÓN ELIMINAR 🔥 */}
-                                       {/* BOTONES: DESHABILITAR + ELIMINAR 🔥 */}
-                      <Box mt={1.2} sx={{ display: "flex", gap: 1.5 }}>
-                        {/* Cambio: botón nuevo de deshabilitar */}
-                        <Box
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            e.preventDefault();
-                            setErrorMsg("");
-                            setshowModal(`deshabilitar-${elemento.id}`);
-                          }}
-                        >
-                          <ButtonMUI
-                            size="small"
-                            title="Deshabilitar grado"
-                            sx={{
-                              minWidth: 0,
-                              width: 34,
-                              height: 34,
-                              borderRadius: "50%",
-                              backgroundColor: "#ed6c02",
-                              color: "white",
-                              "&:hover": {
-                                backgroundColor: "#e65100",
-                                transform: "scale(1.1)",
-                              },
-                              transition: "all 0.2s",
-                            }}
-                          >
-                            <BlockIcon fontSize="small" />
-                          </ButtonMUI>
-                        </Box>
-
-                        {/* Botón eliminar original (sin cambios) */}
-                        <Box
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            e.preventDefault();
-                            setErrorMsg("");
-                            setshowModal(elemento.id);
-                          }}
-                        >
-                          <ButtonMUI
-                            size="small"
-                            sx={{
-                              minWidth: 0,
-                              width: 34,
-                              height: 34,
-                              borderRadius: "50%",
-                              backgroundColor: "#d32f2f",
-                              color: "white",
-                              "&:hover": {
-                                backgroundColor: "#b71c1c",
-                                transform: "scale(1.1)",
-                              },
-                              transition: "all 0.2s",
-                            }}
-                          >
-                            <Trash />
-                          </ButtonMUI>
-                        </Box>
-                      </Box>
-                    </CardContent>
-                  </CardActionArea>
-                </Card>
-              </Link>
+                    <ButtonMUI
+                      onClick={() => {
+                        setErrorMsg("");
+                        setshowModal(elemento.id);
+                      }}
+                      size="small"
+                      title="Eliminar grado"
+                      sx={{
+                        minWidth: 0,
+                        width: 34,
+                        height: 34,
+                        borderRadius: "50%",
+                        backgroundColor: "#d32f2f",
+                        color: "white",
+                        "&:hover": {
+                          backgroundColor: "#b71c1c",
+                          transform: "scale(1.1)",
+                        },
+                        transition: "all 0.2s",
+                      }}
+                    >
+                      <Trash />
+                    </ButtonMUI>
+                </Box>}
+              </Card>
 
               {/* MODAL */}
               <OptionsModal
                 title="Eliminar Grado"
-                open={showModal === elemento.id}
+                open={!soloLectura && showModal === elemento.id}
                 onClose={() => setshowModal(null)}
                 content={
                   <div style={{ margin: "20px", textAlign: "center" }}>
@@ -459,7 +443,6 @@ export function GradosList() {
                       e.preventDefault();
                       try {
                         await eliminarGrado(elemento.id);
-                        setGrados(grados.filter((g) => g.id !== elemento.id));
                         setRefreshKey((k) => k + 1);
                         setshowModal(null);
                         setErrorMsg("");
@@ -475,7 +458,7 @@ export function GradosList() {
                             {/* Cambio: modal deshabilitar */}
               <OptionsModal
                 title="Deshabilitar Grado"
-                open={showModal === `deshabilitar-${elemento.id}`}
+                open={!soloLectura && showModal === `deshabilitar-${elemento.id}`}
                 onClose={() => setshowModal(null)}
                 content={
                   <div style={{ margin: "20px", textAlign: "center" }}>
@@ -501,7 +484,6 @@ export function GradosList() {
                       e.preventDefault();
                       try {
                         await deshabilitarGrado(elemento.id);
-                        setGrados(grados.filter((g) => g.id !== elemento.id));
                         setRefreshKey((k) => k + 1);
                         setshowModal(null);
                         setErrorMsg("");
@@ -519,7 +501,23 @@ export function GradosList() {
         </Box>
       )}
 
-         </AcademicProcess>
+      </>
+    );
+  }
+
+  return (
+    <section>
+      <AcademicProcess
+        mode="finalizacion"
+        hideTitle
+        allowPeriodCreation
+        refreshKey={refreshKey}
+        periodoConsultado={periodoConsultado}
+        onCambiarPeriodo={(idPeriodo) => setParametros({ periodo: String(idPeriodo) })}
+        renderEncabezado={renderGestion}
+      >
+        {renderListado}
+      </AcademicProcess>
     </section>
   );
 }
@@ -529,7 +527,6 @@ export function ProfesoresList() {
 
   const [profesores, setProfesores] = useState<Profesores[]>([]);
   const [showModal, setshowModal] = useState<number | null | string>(null);
-  const [selectedCard, setSelectedCard] = React.useState(0);
 
   async function cargar() {
     const data = await obtenerProfesores();
@@ -668,92 +665,39 @@ export function ProfesoresList() {
         <Box
           sx={{
             display: "grid",
-            gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))",
+            gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 220px), 1fr))",
             gap: 2.5,
           }}
         >
-          {profesores.map((elemento, index) => (
+          {profesores.map((elemento) => (
             <React.Fragment key={elemento.id}>
-              <Link
-                to={`profesores?id_profesor=${elemento.id}`}
-                style={{ textDecoration: "none", color: "inherit" }}
+              <Card
+                variant="outlined"
+                sx={{ position: "relative", borderRadius: 2, "&:hover": { borderColor: "primary.main" } }}
               >
-                <Card
-                  sx={{
-                    height: "100%",
-                    borderRadius: 2.5,
-                    border: "1px solid",
-                    borderColor:
-                      selectedCard === index ? "primary.main" : "divider",
-                    transition: "all 0.25s ease",
-                    "&:hover": {
-                      transform: "translateY(-4px)",
-                      boxShadow: 4,
-                      borderColor: "primary.main",
-                    },
-                  }}
+                <CardActionArea
+                  component={Link}
+                  to={`profesores?id_profesor=${elemento.id}`}
+                  sx={{ height: "100%", textDecoration: "none", color: "inherit" }}
                 >
-                  <CardActionArea
-                    onClick={() => setSelectedCard(index)}
-                    sx={{ height: "100%" }}
-                  >
-                    <CardContent
-                      sx={{
-                        display: "flex",
-                        flexDirection: "column",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        gap: 1.2,
-                        py: 3,
-                        textAlign: "center",
-                      }}
-                    >
-                      {/* NOMBRE */}
-                      <Typography
-                        variant="h6"
-                        fontWeight="bold"
-                        sx={{ lineHeight: 1.2 }}
-                      >
-                        {elemento.nombre} {elemento.apellido}
-                      </Typography>
-
-                      {/* CÉDULA */}
-                      <Typography variant="caption" sx={{ opacity: 0.6 }}>
-                        C.I: {elemento.cedula}
-                      </Typography>
-
-                      {/* BOTÓN ELIMINAR */}
-                      <Box
-                        mt={1.5}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          e.preventDefault();
-                          setshowModal(elemento.id);
-                        }}
-                      >
-                        <ButtonMUI
-                          size="small"
-                          sx={{
-                            minWidth: 0,
-                            width: 34,
-                            height: 34,
-                            borderRadius: "50%",
-                            backgroundColor: "#d32f2f",
-                            color: "white",
-                            "&:hover": {
-                              backgroundColor: "#b71c1c",
-                              transform: "scale(1.1)",
-                            },
-                            transition: "all 0.2s",
-                          }}
-                        >
-                          <Trash />
-                        </ButtonMUI>
-                      </Box>
-                    </CardContent>
-                  </CardActionArea>
-                </Card>
-              </Link>
+                  <CardContent sx={{ minHeight: 108, py: 2.5, pr: 6 }}>
+                    <Typography variant="subtitle1" fontWeight={700} sx={{ lineHeight: 1.25, mb: 0.75 }}>
+                      {elemento.nombre} {elemento.apellido}
+                    </Typography>
+                    <Typography variant="body2" color="text.secondary">C.I. {elemento.cedula}</Typography>
+                  </CardContent>
+                </CardActionArea>
+                {/* Eliminar es una acción independiente del enlace que abre la ficha. */}
+                <IconButton
+                  size="small"
+                  color="error"
+                  aria-label={`Eliminar a ${elemento.nombre} ${elemento.apellido}`}
+                  onClick={() => { setErrorMsg(""); setshowModal(elemento.id); }}
+                  sx={{ position: "absolute", top: 10, right: 10 }}
+                >
+                  <DeleteOutlineIcon fontSize="small" />
+                </IconButton>
+              </Card>
 
               {/* MODAL ELIMINAR */}
               <OptionsModal

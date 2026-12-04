@@ -17,15 +17,18 @@ import {
   guardarNota,
 } from "@/api/ProfesoresPonerNotas";
 import { AlertDemo } from "./Alert";
+import { definitiva, esOrientacion, leerNota, literalDeNota, type NotaVisible } from "@calificaciones";
+import { formatearDocumento, type Documento } from "@documentos";
 
 type Raw = {
   id_estudiante: number;
   nombre: string;
   apellido: string;
-  cedula: number;
+  cedula: Documento;
   telefono: string;
   lapso: number;
-  nota: number | "IN" | null;
+  asignatura: string;
+  nota: NotaVisible | null;
   id_rel_estudiante_grado: number;
 };
 
@@ -61,28 +64,26 @@ export default function ProfesorAsignatura() {
 
   // 🔹 guardar nota con ENTER
   const handleSave = async (reg: Raw, lapso: number) => {
-        // Cambio: acepta "IN" (inasistente) además de notas de 0 a 20.
-    const texto = tempValue.trim().toUpperCase();
-    const nota: number | "IN" | null =
-      texto === "" ? null : texto === "IN" ? "IN" : Number(texto);
-
-    if (typeof nota === "number" && (isNaN(nota) || nota < 0 || nota > 20)) {
+    const nota = leerNota(tempValue, esOrientacion(reg.asignatura), true);
+    if (nota === null) {
       setAlert({ type: "error" });
       return;
     }
 
-    await guardarNota({
-      id_rel_estudiante_grado: reg.id_rel_estudiante_grado,
-      id_rel_grado_asignatura: id_rel,
-      id_lapso: lapso,
-      nota,
-    });
-
-    setEditing(null);
-    setAlert({ type: "actualizar" }); // ✅ éxito
-    cargar();
+    try {
+      await guardarNota({
+        id_rel_estudiante_grado: reg.id_rel_estudiante_grado,
+        id_rel_grado_asignatura: id_rel,
+        id_lapso: lapso,
+        nota,
+      });
+      setEditing(null);
+      setAlert({ type: "actualizar" });
+      await cargar();
+    } catch {
+      setAlert({ type: "error" });
+    }
   };
-  console.log(data);
   return (
     <>
       <Box sx={{ p: { xs: 2, md: 3 } }}>
@@ -92,7 +93,7 @@ export default function ProfesorAsignatura() {
           </Typography>
 
           <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-            Gestiona y actualiza las calificaciones de los estudiantes
+            {esOrientacion(data[0]?.asignatura) ? "Registra una nota de 0 a 20, una letra de A a E o IN." : "Registra notas de 0 a 20 o IN."}
           </Typography>
         </Box>
 
@@ -162,7 +163,7 @@ export default function ProfesorAsignatura() {
                     <TableCell
                       sx={{ fontWeight: 600, color: "text.secondary" }}
                     >
-                      Cédula
+                      Documento
                     </TableCell>
                     <TableCell
                       sx={{ fontWeight: 600, color: "text.secondary" }}
@@ -198,25 +199,17 @@ export default function ProfesorAsignatura() {
                 <TableBody>
                   {Object.values(agrupado).map((notas, i) => {
                     const est = notas[0];
+                    const literal = esOrientacion(est.asignatura);
 
                     const getNota = (lapso: number) =>
                       notas.find((n) => n.lapso === lapso)?.nota ?? "";
 
-                    const l1 = getNota(1);
-                    const l2 = getNota(2);
-                    const l3 = getNota(3);
-
-                    // IN cuenta como 0 en la definitiva (igual que en el backend)
-                    const validas = [l1, l2, l3]
-                      .filter((n) => n !== "")
-                      .map((n) => (n === "IN" ? 0 : Number(n)));
-
-                    const definitiva =
-                      validas.length > 0
-                        ? (
-                            validas.reduce((a, b) => a + b, 0) / validas.length
-                          ).toFixed(2)
-                        : "-";
+                    const notaFinal = definitiva([getNota(1), getNota(2), getNota(3)], literal);
+                    const noCursa = notaFinal === "NC";
+                    const estiloNC = noCursa ? {
+                      bgcolor: (tema: import("@mui/material/styles").Theme) => tema.palette.mode === "dark" ? "rgba(0, 0, 0, 0.25)" : "action.hover",
+                      color: "text.secondary",
+                    } : {};
 
                     return (
                       <TableRow
@@ -230,16 +223,17 @@ export default function ProfesorAsignatura() {
                       >
                         <TableCell>{est.nombre}</TableCell>
                         <TableCell>{est.apellido}</TableCell>
-                        <TableCell>{est.cedula}</TableCell>
+                        <TableCell>{formatearDocumento(est.cedula)}</TableCell>
                         <TableCell>{est.telefono}</TableCell>
 
                         {[1, 2, 3].map((lapso) => {
                           const key = `${est.id_estudiante}-${lapso}`;
-                          const valor = getNota(lapso);
+                          const nota = getNota(lapso);
+                          const valor = literal && typeof nota === "number" ? literalDeNota(nota) : nota;
 
                           return (
-                            <TableCell key={lapso}>
-                              {editing === key ? (
+                            <TableCell key={lapso} align="center" sx={estiloNC} title={noCursa ? "No cursa" : undefined}>
+                              {noCursa ? "NC" : editing === key ? (
                                 <TextField
                                   size="small"
                                   value={tempValue}
@@ -310,7 +304,7 @@ export default function ProfesorAsignatura() {
                           );
                         })}
 
-                        <TableCell align="center">{definitiva}</TableCell>
+                        <TableCell align="center" sx={estiloNC}>{notaFinal ?? "-"}</TableCell>
                       </TableRow>
                     );
                   })}
